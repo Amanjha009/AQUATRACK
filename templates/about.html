@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}About — Campus Water Access{% endblock %}
+
+{% block content %}
+<section>
+  <h1>About This Project</h1>
+  <p class="muted">25ESCS01 — Introduction to Problem Solving (IPS), FET, Jain (Deemed-to-be University)</p>
+</section>
+
+<section class="card">
+  <h2>1. The problem</h2>
+  <p>First year CTIS students who use the third floor water point near classroom 301 during schedule breaks find the bucket empty and cannot draw water from that point at that time. As no water cooler was seen immediately beside classroom 301, a student in this situation may spend part of the break checking or reaching another source. This may reduce the time available before the next class; the actual delay and number of affected students have not been measured.</p>
+</section>
+
+<section class="card">
+  <h2>2. Who is affected</h2>
+  <p>First-year CTIS students (Section A and nearby classes) in or near Classroom 301 on the third floor who use this water point during scheduled breaks.</p>
+</section>
+
+<section class="card">
+  <h2>3. What this app does not cover</h2>
+  <p>This app does not cover: the cause of the empty bucket, refill schedules, staff responsibility, water quality or potability, official drinking-water approval, and all other water points or facilities elsewhere on campus.</p>
+</section>
+
+<section class="card">
+  <h2>4. Assumptions still to confirm</h2>
+  <ul>
+    <li>The bucket is intended as a drinking-water source (to confirm with the responsible campus authority).</li>
+    <li>Other first-year CTIS students experience the same difficulty (to confirm by short field conversations and observation).</li>
+    <li>A short break limits the time available to find another source (to confirm by measuring actual walking and return time).</li>
+    <li>The empty-bucket observation is part of a recurring condition (to confirm by recording repeated checks before claiming a pattern).</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>5. How the Break Time Check works</h2>
+  <p>It compares the shortest verified trip with the minutes left in the break.</p>
+  <pre class="pseudocode">BEGIN
+  INPUT B, R, candidate_list
+  IF B = Present THEN OUTPUT "Bucket recorded Present"; STOP
+  IF B = Unknown THEN OUTPUT "Bucket status unknown"; STOP
+  best = NONE
+  FOR each candidate:
+    IF available = yes AND access = yes AND time &gt;= 0 THEN
+      IF best = NONE OR time &lt; best.time THEN best = candidate
+      END IF
+    END IF
+  END FOR
+  IF best = NONE THEN OUTPUT "No verified alternative"
+  ELSE IF best.time &lt;= R THEN OUTPUT best.name, "Fits"
+  ELSE OUTPUT best.name, "Exceeds"
+  END IF
+END</pre>
+</section>
+
+<section class="card">
+  <h2>6. Known limitations</h2>
+  <ul>
+    <li>Depends on users correctly entering availability, access and time estimates.</li>
+    <li>Cannot discover alternative water sources on its own.</li>
+    <li>Does not test water quality or certify drinking-water approval.</li>
+    <li>"Fits" is only an estimate; actual walking path and time may change.</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>7. What is still unknown</h2>
+  <h3>Factual (being investigated)</h3>
+  <ul>
+    <li>F1: How many checks find the bucket empty during the stated break window — <em>being investigated</em>.</li>
+    <li>F2: How long it stays empty after an empty check — <em>being investigated</em>.</li>
+    <li>F3: How many students visit per break — <em>being investigated</em>.</li>
+    <li>F4: What other water points exist on the same floor — <em>being investigated</em>.</li>
+  </ul>
+  <h3>Experiential (being investigated)</h3>
+  <ul>
+    <li>E1: What students do when empty — <em>being investigated</em>.</li>
+    <li>E2: How much break time they feel they lose — <em>being investigated</em>.</li>
+    <li>E3: Whether they carry bottles — <em>being investigated</em>.</li>
+    <li>E4: How often they personally found it empty — <em>being investigated</em>.</li>
+  </ul>
+  <h3>Systemic (being investigated)</h3>
+  <ul>
+    <li>S1: Who is responsible — <em>being investigated</em>.</li>
+    <li>S2: Whether a refill/inspection schedule exists — <em>being investigated</em>.</li>
+    <li>S3: Whether the bucket is an approved drinking-water provision — <em>being investigated</em>.</li>
+  </ul>
+</section>
+{% endblock %}

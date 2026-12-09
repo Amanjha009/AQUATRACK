@@ -1,10 +1,12 @@
 import os
+import secrets
 from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
 from .db import init_db
 from .routes_public import public_bp
 from .routes_staff import staff_bp
+from .routes_web import web_bp
 
 
 def load_env_file(env_path):
@@ -33,7 +35,13 @@ def create_app(test_config=None):
     public_dir = os.path.join(base_dir, "public")
     default_db = os.path.join(base_dir, "data", "campus-water.db")
 
-    app = Flask(__name__, static_folder=public_dir, static_url_path="")
+    app = Flask(
+        __name__,
+        template_folder=os.path.join(base_dir, "templates"),
+        static_folder=public_dir,
+        static_url_path="",
+    )
+    app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
     app.config["DB_PATH"] = os.environ.get("CWA_DB_PATH") or default_db
     app.config["MAX_CONTENT_LENGTH"] = 10 * 1024
 
@@ -42,12 +50,9 @@ def create_app(test_config=None):
 
     init_db(app.config["DB_PATH"])
 
+    app.register_blueprint(web_bp)
     app.register_blueprint(public_bp)
     app.register_blueprint(staff_bp)
-
-    @app.get("/")
-    def serve_index():
-        return send_from_directory(public_dir, "index.html")
 
     @app.errorhandler(RequestEntityTooLarge)
     def handle_too_large(_err):

@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% block title %}Staff Console — Campus Water Access{% endblock %}
+
+{% block content %}
+<div class="banner banner-warn">
+  Demo-only staff access. Not production-grade authentication.
+</div>
+
+{% if error_msg %}
+  <div class="banner banner-error" role="alert">{{ error_msg }}</div>
+{% endif %}
+{% if success_msg %}
+  <div class="banner banner-success" aria-live="polite">{{ success_msg }}</div>
+{% endif %}
+
+{% if not logged_in %}
+  <section class="card">
+    <h1>Staff Login</h1>
+    <form method="post" action="/staff.html">
+      <input type="hidden" name="action" value="login">
+      <div class="form-group">
+        <label for="staff-pin">Staff PIN</label>
+        <input id="staff-pin" name="pin" type="password" autocomplete="current-password" required placeholder="Enter staff PIN">
+      </div>
+      <button type="submit" class="btn btn-primary">Sign in</button>
+    </form>
+  </section>
+{% else %}
+  <section class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+      <h1>Staff Console</h1>
+      <form method="post" action="/staff.html">
+        <input type="hidden" name="action" value="logout">
+        <button type="submit" class="btn btn-secondary">Log out</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Pending reports</h2>
+    {% if not pending %}
+      <p class="muted">No pending reports.</p>
+    {% else %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Report #</th><th>Water point</th><th>Submitted</th><th>Note</th><th>Actions</th></tr></thead>
+          <tbody>
+            {% for r in pending %}
+            <tr>
+              <td>#{{ r.id }}</td>
+              <td>{{ r.water_point_name }}</td>
+              <td class="muted">{{ format_ist(r.submitted_at) }}</td>
+              <td>{{ r.note or '-' }}</td>
+              <td>
+                <div class="btn-row" style="margin-top:0;">
+                  <form method="post" action="/staff.html">
+                    <input type="hidden" name="action" value="confirm_report">
+                    <input type="hidden" name="report_id" value="{{ r.id }}">
+                    <button type="submit" class="btn btn-danger">Confirm empty</button>
+                  </form>
+                  <form method="post" action="/staff.html">
+                    <input type="hidden" name="action" value="dismiss_report">
+                    <input type="hidden" name="report_id" value="{{ r.id }}">
+                    <button type="submit" class="btn btn-secondary">Dismiss</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Water points</h2>
+    <div class="points-grid">
+      {% for pt in points %}
+      <article class="card">
+        <h3>{{ pt.name }} {% if pt.is_demo %}<span class="tag-demo">DEMO</span>{% endif %}</h3>
+        <p class="small muted">{{ pt.building }} · {{ pt.floor }} · {{ pt.landmark }}</p>
+        <span class="badge badge-{{ pt.display_status }}">{{ pt.display_label }}</span>
+        <p class="small muted">{{ format_ist(pt.status_updated_at) }}</p>
+        <p class="small">
+          Accessible: {{ 'Yes' if pt.accessible else 'No' }} ·
+          {% if pt.trip_minutes is not none %}Trip: {{ pt.trip_minutes }} min{% else %}Trip time not measured yet{% endif %}
+        </p>
+        <p class="small muted">
+          {% if pt.lat is not none and pt.lng is not none %}
+            Outdoor location: {{ pt.lat }}, {{ pt.lng }}
+          {% else %}
+            Location not set
+          {% endif %}
+        </p>
+
+        <div class="btn-row">
+          <form method="post" action="/staff.html">
+            <input type="hidden" name="action" value="mark_refilled">
+            <input type="hidden" name="water_point_id" value="{{ pt.id }}">
+            <button type="submit" class="btn btn-primary">Mark refilled (Available)</button>
+          </form>
+
+          <form method="post" action="/staff.html" style="display:flex; gap:8px; align-items:center;">
+            <input type="hidden" name="action" value="set_status">
+            <input type="hidden" name="water_point_id" value="{{ pt.id }}">
+            <select name="status" style="width:auto;">
+              <option value="available" {% if pt.status == 'available' %}selected{% endif %}>Available</option>
+              <option value="empty" {% if pt.status == 'empty' %}selected{% endif %}>Empty</option>
+              <option value="not_verified" {% if pt.status == 'not_verified' %}selected{% endif %}>Not Verified</option>
+            </select>
+            <button type="submit" class="btn btn-secondary">Save</button>
+          </form>
+
+          {% if not pt.is_primary %}
+          <form method="post" action="/staff.html">
+            <input type="hidden" name="action" value="deactivate_point">
+            <input type="hidden" name="water_point_id" value="{{ pt.id }}">
+            <button type="submit" class="btn btn-danger">Deactivate</button>
+          </form>
+          {% endif %}
+        </div>
+
+        <details style="margin-top: 12px;">
+          <summary class="btn btn-secondary">Edit details &amp; coordinates</summary>
+          <form method="post" action="/staff.html" style="margin-top: 12px;">
+            <input type="hidden" name="action" value="edit_point">
+            <input type="hidden" name="water_point_id" value="{{ pt.id }}">
+            <div class="form-group"><label>Name</label><input name="name" type="text" value="{{ pt.name }}" required></div>
+            <div class="form-group"><label>Building</label><input name="building" type="text" value="{{ pt.building }}" required></div>
+            <div class="form-group"><label>Floor</label><input name="floor" type="text" value="{{ pt.floor }}" required></div>
+            <div class="form-group"><label>Landmark</label><input name="landmark" type="text" value="{{ pt.landmark }}" required></div>
+            <div class="form-group"><label>Description</label><input name="description" type="text" value="{{ pt.description or '' }}"></div>
+            <div class="form-group">
+              <label><input name="accessible" type="checkbox" {% if pt.accessible %}checked{% endif %} style="width:18px;height:18px;"> Students can access it</label>
+            </div>
+            <div class="form-grid-3">
+              <div class="form-group"><label>Walk there (min)</label><input name="walk_to_min" type="number" step="any" value="{{ pt.walk_to_min if pt.walk_to_min is not none else '' }}"></div>
+              <div class="form-group"><label>Collect (min)</label><input name="collect_min" type="number" step="any" value="{{ pt.collect_min if pt.collect_min is not none else '' }}"></div>
+              <div class="form-group"><label>Walk back (min)</label><input name="walk_back_min" type="number" step="any" value="{{ pt.walk_back_min if pt.walk_back_min is not none else '' }}"></div>
+            </div>
+            <div class="coord-grid">
+              <div class="form-group"><label>Latitude</label><input name="lat" type="text" value="{{ pt.lat if pt.lat is not none else '' }}" placeholder="e.g. 12.641800"></div>
+              <div class="form-group"><label>Longitude</label><input name="lng" type="text" value="{{ pt.lng if pt.lng is not none else '' }}" placeholder="e.g. 77.440400"></div>
+            </div>
+            <button type="submit" class="btn btn-primary">Save details</button>
+          </form>
+          {% if pt.lat is not none and pt.lng is not none %}
+          <form method="post" action="/staff.html" style="margin-top: 8px;">
+            <input type="hidden" name="action" value="clear_location">
+            <input type="hidden" name="water_point_id" value="{{ pt.id }}">
+            <button type="submit" class="btn btn-secondary">Clear location</button>
+          </form>
+          {% endif %}
+        </details>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Add verified water point</h2>
+    <form method="post" action="/staff.html">
+      <input type="hidden" name="action" value="add_point">
+      <div class="form-group"><label for="add-name">Name</label><input id="add-name" name="name" type="text" minlength="3" maxlength="80" required></div>
+      <div class="form-group"><label for="add-building">Building</label><input id="add-building" name="building" type="text" maxlength="80" required></div>
+      <div class="form-group"><label for="add-floor">Floor</label><input id="add-floor" name="floor" type="text" maxlength="30" required></div>
+      <div class="form-group"><label for="add-landmark">Nearby classroom or landmark</label><input id="add-landmark" name="landmark" type="text" maxlength="80" required></div>
+      <div class="form-group"><label for="add-desc">Description (optional)</label><textarea id="add-desc" name="description" maxlength="200"></textarea></div>
+      <div class="form-group">
+        <label><input name="accessible" type="checkbox" style="width:20px;height:20px;"> Students can access it</label>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-group"><label for="add-w1">Walk there (min)</label><input id="add-w1" name="walk_to_min" type="number" min="0" max="60" step="any"></div>
+        <div class="form-group"><label for="add-c">Collect water (min)</label><input id="add-c" name="collect_min" type="number" min="0" max="60" step="any"></div>
+        <div class="form-group"><label for="add-w2">Walk back (min)</label><input id="add-w2" name="walk_back_min" type="number" min="0" max="60" step="any"></div>
+      </div>
+      <p class="small muted">Measure with a stopwatch from Classroom 301. Leave blank if not measured; the Break Time Check will skip this point.</p>
+      <div class="coord-grid">
+        <div class="form-group"><label for="add-lat">Latitude (optional)</label><input id="add-lat" name="lat" type="text" placeholder="e.g. 12.641800 (or paste 'lat, lng')"></div>
+        <div class="form-group"><label for="add-lng">Longitude (optional)</label><input id="add-lng" name="lng" type="text" placeholder="e.g. 77.440400"></div>
+      </div>
+      <div class="form-group" style="margin-top: 12px;">
+        <label><input name="location_verified" type="checkbox" style="width:20px;height:20px;"> I have physically visited and verified this location</label>
+      </div>
+      <button type="submit" class="btn btn-primary">Add water point</button>
+      <p class="small muted">Tick 'I have physically visited and verified this location' to enable saving.</p>
+    </form>
+  </section>
+
+  <section class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
+      <h2 style="margin:0;">Status history</h2>
+      <a href="/staff/history.csv" class="btn btn-secondary">Download CSV</a>
+    </div>
+    {% if not history %}
+      <p class="muted">No status history recorded yet.</p>
+    {% else %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Time</th><th>Water point</th><th>Old</th><th>New</th><th>Source</th><th>Note</th></tr></thead>
+          <tbody>
+            {% for row in history %}
+            <tr>
+              <td class="muted">{{ format_ist(row.changed_at) }}</td>
+              <td>{{ row.water_point_name }}</td>
+              <td>{{ row.old_status or '-' }}</td>
+              <td>{{ row.new_status }}</td>
+              <td>{{ row.source }}</td>
+              <td>{{ row.note or '-' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  </section>
+{% endif %}
+{% endblock %}
