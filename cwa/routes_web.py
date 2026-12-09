@@ -71,6 +71,7 @@ def _derive_bucket_status(primary):
 
 
 @web_bp.route("/", methods=["GET", "POST"])
+@web_bp.route("/index.html", methods=["GET", "POST"])
 def home():
     db_path = current_app.config["DB_PATH"]
     primary = get_primary_water_point(db_path)
@@ -142,6 +143,7 @@ def home():
 
 
 @web_bp.get("/find.html")
+@web_bp.get("/find")
 def find_water():
     db_path = current_app.config["DB_PATH"]
     primary = get_primary_water_point(db_path)
@@ -171,6 +173,7 @@ def find_water():
 
 
 @web_bp.route("/report.html", methods=["GET", "POST"])
+@web_bp.route("/report", methods=["GET", "POST"])
 def report_page():
     db_path = current_app.config["DB_PATH"]
     points = list_active_water_points(db_path)
@@ -218,11 +221,13 @@ def report_page():
 
 
 @web_bp.get("/about.html")
+@web_bp.get("/about")
 def about_page():
     return render_template("about.html", active_page="about")
 
 
 @web_bp.get("/map.html")
+@web_bp.get("/map")
 def map_page():
     db_path = current_app.config["DB_PATH"]
     points = list_active_water_points(db_path)
@@ -261,6 +266,7 @@ def _parse_opt_float(raw):
 
 
 @web_bp.route("/staff.html", methods=["GET", "POST"])
+@web_bp.route("/staff", methods=["GET", "POST"])
 def staff_page():
     db_path = current_app.config["DB_PATH"]
     error_msg = None
