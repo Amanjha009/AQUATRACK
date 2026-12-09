@@ -182,6 +182,31 @@ def validate_water_point(body, require_verification=True):
     }, None
 
 
+def validate_lat_lng(body):
+    err = check_unknown_fields(body, {"lat", "lng"})
+    if err:
+        return None, err
+    lat = body.get("lat")
+    lng = body.get("lng")
+    if (
+        isinstance(lat, bool)
+        or not isinstance(lat, (int, float))
+        or not math.isfinite(lat)
+        or lat < -90
+        or lat > 90
+    ):
+        return None, "lat must be a number between -90 and 90."
+    if (
+        isinstance(lng, bool)
+        or not isinstance(lng, (int, float))
+        or not math.isfinite(lng)
+        or lng < -180
+        or lng > 180
+    ):
+        return None, "lng must be a number between -180 and 180."
+    return {"lat": float(lat), "lng": float(lng)}, None
+
+
 class RateLimiter:
     def __init__(self, max_attempts, window_seconds):
         self.max_attempts = max_attempts

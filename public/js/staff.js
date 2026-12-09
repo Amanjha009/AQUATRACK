@@ -24,6 +24,10 @@ const addForm = document.getElementById('add-point-form');
 const addVerifiedCheckbox = document.getElementById('add-verified');
 const addPointBtn = document.getElementById('add-point-btn');
 const downloadCsvBtn = document.getElementById('download-csv-btn');
+const staffMapSection = document.getElementById('staff-map-section');
+const mapTargetSelect = document.getElementById('map-target-select');
+const staffMapCanvas = document.getElementById('staff-map-canvas');
+let staffMapInitDone = false;
 
 function showFeedback(type, msg) {
   feedbackEl.className = `banner ${type === 'success' ? 'banner-success' : 'banner-error'}`;
@@ -130,6 +134,15 @@ function renderWaterPoints(points) {
         pt.trip_minutes !== null
           ? `Accessible: ${pt.accessible ? 'Yes' : 'No'} · Trip: ${pt.trip_minutes} min`
           : `Accessible: ${pt.accessible ? 'Yes' : 'No'} · Trip time not measured yet`
+      )
+    );
+    card.appendChild(
+      createEl(
+        'p',
+        'small muted',
+        pt.lat !== null && pt.lng !== null
+          ? `Outdoor location: ${pt.lat.toFixed(5)}, ${pt.lng.toFixed(5)}`
+          : 'Location not set'
       )
     );
 
@@ -340,6 +353,7 @@ async function loadStaffData() {
     renderPendingReports(pending);
     renderWaterPoints(points);
     renderHistory(history);
+    initStaffMap(points);
   } catch (err) {
     if (err.isNetwork) {
       setOfflineBanner(true);
@@ -441,4 +455,54 @@ if (getStaffToken()) {
   loadStaffData();
 } else {
   showLoginView();
+}
+
+async function initStaffMap(points) {
+  if (!staffMapSection || !mapTargetSelect) return;
+  const prev = mapTargetSelect.value;
+  mapTargetSelect.replaceChildren();
+  const centerOpt = createEl('option', '', 'Campus view centre');
+  centerOpt.value = '__center__';
+  mapTargetSelect.appendChild(centerOpt);
+  for (const pt of points) {
+    if (pt.is_primary || pt.location_verified) {
+      const opt = createEl('option', '', pt.name);
+      opt.value = pt.id;
+      mapTargetSelect.appendChild(opt);
+    }
+  }
+  if (prev) mapTargetSelect.value = prev;
+
+  if (staffMapInitDone) return;
+  try {
+    const cfg = await apiRequest('/api/map-config');
+    if (!cfg.enabled || !cfg.api_key) return;
+    staffMapSection.classList.remove('hidden');
+    staffMapInitDone = true;
+
+    const script = document.createElement('script');
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(cfg.api_key)}`;
+    script.async = true;
+    script.onload = () => {
+      const startCenter = cfg.campus_center || { lat: 0, lng: 0 };
+      const map = new window.google.maps.Map(staffMapCanvas, {
+        center: startCenter,
+        zoom: cfg.campus_center ? 17 : 2,
+        mapTypeId: 'satellite',
+      });
+      map.addListener('click', async (ev) => {
+        const lat = ev.latLng.lat();
+        const lng = ev.latLng.lng();
+        const target = mapTargetSelect.value;
+        if (target === '__center__') {
+          await handleAction('/api/staff/campus-center', 'PUT', { lat, lng }, 'Updated campus view centre.');
+        } else {
+          await handleAction(`/api/staff/water-points/${target}/location`, 'PATCH', { lat, lng }, 'Updated outdoor location.');
+        }
+      });
+    };
+    document.head.appendChild(script);
+  } catch {
+    // Keep staff page working if map config fails
+  }
 }

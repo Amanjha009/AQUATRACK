@@ -203,6 +203,44 @@ class TestCampusWaterApi(unittest.TestCase):
         unsubscribe(q)
         self.assertEqual(subscriber_count(), before)
 
+    def test_4b_map_off_and_location_validation_and_breakcheck_invariant(self):
+        os.environ["ENABLE_MAP"] = "0"
+        os.environ["GOOGLE_MAPS_API_KEY"] = ""
+        cfg_off = self.client.get("/api/map-config").get_json()
+        self.assertFalse(cfg_off["enabled"])
+
+        # Map page serves cleanly when off
+        map_page = self.client.get("/map.html")
+        self.assertEqual(map_page.status_code, 200)
+
+        headers = self._login()
+        # Reject invalid lat/lng
+        for bad in ({"lat": 91, "lng": 77}, {"lat": 12, "lng": -181}, {"lat": "x", "lng": 77}):
+            res = self.client.patch(
+                "/api/staff/water-points/wp-301/location",
+                headers=headers,
+                json=bad,
+            )
+            self.assertEqual(res.status_code, 400)
+
+        # Valid lat/lng accepted
+        ok = self.client.patch(
+            "/api/staff/water-points/wp-301/location",
+            headers=headers,
+            json={"lat": 12.6418, "lng": 77.4404},
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.get_json()["lat"], 12.6418)
+
+        # Break Time Check output is identical with map off vs map on
+        bc_off = self.client.post("/api/break-check", json={"remaining_minutes": 10}).get_json()
+        os.environ["ENABLE_MAP"] = "1"
+        os.environ["GOOGLE_MAPS_API_KEY"] = "test-key"
+        bc_on = self.client.post("/api/break-check", json={"remaining_minutes": 10}).get_json()
+        self.assertEqual(bc_off, bc_on)
+        os.environ["ENABLE_MAP"] = "0"
+        os.environ["GOOGLE_MAPS_API_KEY"] = ""
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -43,7 +43,14 @@ def init_db(db_path):
                     collect_min REAL NULL,
                     walk_back_min REAL NULL,
                     times_measured_at TEXT NULL,
+                    lat REAL NULL,
+                    lng REAL NULL,
                     created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS reports (
@@ -67,6 +74,14 @@ def init_db(db_path):
                 );
                 """
             )
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(water_points)").fetchall()
+            }
+            if "lat" not in cols:
+                conn.execute("ALTER TABLE water_points ADD COLUMN lat REAL NULL")
+            if "lng" not in cols:
+                conn.execute("ALTER TABLE water_points ADD COLUMN lng REAL NULL")
             _seed_primary_if_empty(conn)
     finally:
         conn.close()
@@ -166,6 +181,8 @@ def _format_point(conn, row):
         "trip_minutes": trip_minutes,
         "times_measured_at": pt["times_measured_at"],
         "last_refilled_at": last_refilled_at,
+        "lat": pt.get("lat"),
+        "lng": pt.get("lng"),
     }
 
 
@@ -512,5 +529,57 @@ def list_history(db_path, water_point_id=None):
                 """
             ).fetchall()
         return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def set_point_location(db_path, wp_id, lat, lng):
+    conn = get_connection(db_path)
+    try:
+        point = conn.execute(
+            "SELECT * FROM water_points WHERE id = ? AND is_active = 1", (wp_id,)
+        ).fetchone()
+        if not point:
+            return None, "not_found"
+        with conn:
+            conn.execute(
+                "UPDATE water_points SET lat = ?, lng = ? WHERE id = ?",
+                (lat, lng, wp_id),
+            )
+        updated = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
+        return _format_point(conn, updated), None
+    finally:
+        conn.close()
+
+
+def get_campus_center(db_path):
+    conn = get_connection(db_path)
+    try:
+        lat_row = conn.execute(
+            "SELECT value FROM settings WHERE key = 'campus_center_lat'"
+        ).fetchone()
+        lng_row = conn.execute(
+            "SELECT value FROM settings WHERE key = 'campus_center_lng'"
+        ).fetchone()
+        if lat_row and lng_row:
+            return {"lat": float(lat_row["value"]), "lng": float(lng_row["value"])}
+        return None
+    finally:
+        conn.close()
+
+
+def set_campus_center(db_path, lat, lng):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('campus_center_lat', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(lat),),
+            )
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('campus_center_lng', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(lng),),
+            )
+        return {"lat": float(lat), "lng": float(lng)}
     finally:
         conn.close()

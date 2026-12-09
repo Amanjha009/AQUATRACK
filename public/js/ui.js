@@ -147,6 +147,25 @@ export function setupMobileNav() {
     const isOpen = nav.classList.toggle('open');
     toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
   });
+
+  fetch('/api/map-config')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((cfg) => {
+      if (cfg && cfg.enabled && !nav.querySelector('a[href="/map.html"]')) {
+        const mapLink = createEl('a', '', 'Map');
+        mapLink.href = '/map.html';
+        if (window.location.pathname === '/map.html') {
+          mapLink.setAttribute('aria-current', 'page');
+        }
+        const staffLink = nav.querySelector('a[href="/staff.html"]');
+        if (staffLink) {
+          nav.insertBefore(mapLink, staffLink);
+        } else {
+          nav.appendChild(mapLink);
+        }
+      }
+    })
+    .catch(() => {});
 }
 
 export function setupAutoRefresh(callback, intervalMs = 30000) {

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Outdoor Map — Campus Water Access</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/css/theme.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F5A623" stroke-width="2" aria-hidden="true">
+          <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path>
+        </svg>
+        <span>Campus Water Access</span>
+      </a>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      <nav id="site-nav" class="site-nav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="/find.html">Find Water</a>
+        <a href="/report.html">Report</a>
+        <a href="/about.html">About</a>
+        <a href="/staff.html">Staff</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="container main-content">
+    <div id="offline-banner" class="banner banner-error hidden" role="alert"></div>
+
+    <section>
+      <h1>Outdoor Map View</h1>
+      <p class="small muted">Outdoor view only. It does not show floors, stairs or indoor routes. Times on this site are measured by staff, not taken from this map.</p>
+    </section>
+
+    <section id="map-status-card" class="card">
+      <p class="muted">Loading map configuration...</p>
+    </section>
+
+    <section id="map-container-card" class="card hidden">
+      <div id="map-mode-note" class="small muted" style="margin-bottom: 10px;"></div>
+      <div id="google-map-canvas" style="width:100%; height:440px; border-radius:10px; border:1px solid #D9E8EB;"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>IPS academic project, FET, Jain (Deemed-to-be University). Information and reporting only. Status is based on student reports and staff checks, not sensors.</p>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/map.js"></script>
+</body>
+</html>
