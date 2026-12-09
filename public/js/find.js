@@ -1,4 +1,5 @@
 import { apiRequest } from './api.js';
+import { connectLiveUpdates } from './live.js';
 import {
   createEl,
   createStatusBadge,
@@ -137,3 +138,4 @@ async function loadFind() {
 
 loadFind();
 setupAutoRefresh(loadFind, 30000);
+connectLiveUpdates(loadFind);

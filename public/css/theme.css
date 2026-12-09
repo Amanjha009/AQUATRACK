@@ -348,6 +348,35 @@ th { color: var(--teal-deep); font-weight: 700; }
 .site-footer { border-top: 1px solid var(--border); padding: 16px 0 24px 0; color: var(--muted); font-size: 14px; }
 .hidden { display: none !important; }
 
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+}
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #94A3B8;
+}
+.live-connected .live-dot { background: #22C55E; }
+.live-reconnecting .live-dot { background: #94A3B8; }
+
+.card-flash { animation: cardFlash 700ms ease; }
+@keyframes cardFlash {
+  0% { box-shadow: 0 0 0 3px rgba(31, 122, 140, 0.45); }
+  100% { box-shadow: var(--shadow); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-flash { animation: none; }
+}
+
 @media print {
   .site-header, .btn, .chips, .nav-toggle, form { display: none !important; }
   body { background: #FFFFFF; }

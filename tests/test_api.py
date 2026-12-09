@@ -5,6 +5,7 @@ from datetime import datetime
 
 from cwa import create_app
 from cwa.config import IST, get_current_break_status
+from cwa.live import subscriber_count, subscribe, unsubscribe
 
 
 class TestCampusWaterApi(unittest.TestCase):
@@ -184,6 +185,23 @@ class TestCampusWaterApi(unittest.TestCase):
         # Saturday 10:50 IST -> no break
         sat = datetime(2026, 12, 12, 10, 50, 0, tzinfo=IST)
         self.assertFalse(get_current_break_status(sat)["in_break"])
+
+    def test_sse_publishes_changed_event_and_cleans_up_subscriber(self):
+        before = subscriber_count()
+        q = subscribe()
+        self.assertEqual(subscriber_count(), before + 1)
+
+        rep = self.client.post(
+            "/api/reports",
+            json={"water_point_id": "wp-301", "note": "SSE test"},
+        )
+        self.assertEqual(rep.status_code, 201)
+        event = q.get_nowait()
+        self.assertEqual(event["type"], "changed")
+        self.assertEqual(event["water_point_id"], "wp-301")
+
+        unsubscribe(q)
+        self.assertEqual(subscriber_count(), before)
 
 
 if __name__ == "__main__":

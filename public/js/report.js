@@ -1,4 +1,5 @@
 import { apiRequest } from './api.js';
+import { connectLiveUpdates } from './live.js';
 import {
   createEl,
   formatTimestampLabel,
@@ -140,3 +141,4 @@ form.addEventListener('submit', async (e) => {
 
 loadData();
 setupAutoRefresh(loadData, 30000);
+connectLiveUpdates(loadData);

@@ -1,4 +1,6 @@
-from flask import Blueprint, current_app, jsonify, request
+import json
+import queue
+from flask import Blueprint, Response, current_app, jsonify, request, stream_with_context
 
 from .breakcheck import break_check
 from .config import get_current_break_status
@@ -8,6 +10,7 @@ from .db import (
     list_active_water_points,
     list_public_pending_reports,
 )
+from .live import publish_change, subscribe, unsubscribe
 from .validate import RateLimiter, validate_break_check, validate_report
 
 public_bp = Blueprint("public_api", __name__, url_prefix="/api")
@@ -59,6 +62,7 @@ def submit_report():
         return jsonify({"error": "Water point not found."}), 404
 
     _report_limiter.record(client_key)
+    publish_change(payload["water_point_id"], report["submitted_at"])
     return jsonify(report), 201
 
 
@@ -70,6 +74,28 @@ def pending_reports():
 @public_bp.get("/breaks")
 def breaks_info():
     return jsonify(get_current_break_status())
+
+
+@public_bp.get("/stream")
+def stream_changes():
+    def generate():
+        q = subscribe()
+        try:
+            yield ": connected\n\n"
+            while True:
+                try:
+                    event = q.get(timeout=15)
+                    yield f"data: {json.dumps(event)}\n\n"
+                except queue.Empty:
+                    yield ": keepalive\n\n"
+        finally:
+            unsubscribe(q)
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @public_bp.post("/break-check")

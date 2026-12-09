@@ -3,6 +3,7 @@ import io
 from flask import Blueprint, Response, current_app, jsonify, request
 
 from .auth import issue_token, require_staff, verify_pin
+from .live import publish_change
 from .db import (
     confirm_report,
     create_water_point,
@@ -62,6 +63,7 @@ def staff_confirm_report(report_id):
         return jsonify({"error": "Report not found."}), 404
     if err == "conflict":
         return jsonify({"error": "Report is no longer pending."}), 400
+    publish_change(point["id"], point["status_updated_at"])
     return jsonify(point)
 
 
@@ -73,6 +75,7 @@ def staff_dismiss_report(report_id):
         return jsonify({"error": "Report not found."}), 404
     if err == "conflict":
         return jsonify({"error": "Report is no longer pending."}), 400
+    publish_change(report["water_point_id"], report["reviewed_at"])
     return jsonify(report)
 
 
@@ -82,6 +85,7 @@ def staff_mark_refilled(wp_id):
     point, err = mark_refilled(current_app.config["DB_PATH"], wp_id)
     if err == "not_found":
         return jsonify({"error": "Water point not found."}), 404
+    publish_change(wp_id, point["status_updated_at"])
     return jsonify(point)
 
 
@@ -98,6 +102,7 @@ def staff_set_status(wp_id):
     )
     if db_err == "not_found":
         return jsonify({"error": "Water point not found."}), 404
+    publish_change(wp_id, point["status_updated_at"])
     return jsonify(point)
 
 
@@ -110,6 +115,7 @@ def staff_create_water_point():
         return jsonify({"error": err}), 400
 
     created = create_water_point(current_app.config["DB_PATH"], payload)
+    publish_change(created["id"])
     return jsonify(created), 201
 
 
@@ -124,6 +130,7 @@ def staff_update_water_point(wp_id):
     updated, db_err = update_water_point(current_app.config["DB_PATH"], wp_id, payload)
     if db_err == "not_found":
         return jsonify({"error": "Water point not found."}), 404
+    publish_change(wp_id)
     return jsonify(updated)
 
 
@@ -135,6 +142,7 @@ def staff_delete_water_point(wp_id):
         return jsonify({"error": "Water point not found."}), 404
     if err == "forbidden_primary":
         return jsonify({"error": "The primary Classroom 301 water point cannot be deleted."}), 400
+    publish_change(wp_id)
     return jsonify({"ok": True})
 
 

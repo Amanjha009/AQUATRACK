@@ -1,4 +1,5 @@
 import { apiRequest } from './api.js';
+import { connectLiveUpdates } from './live.js';
 import {
   createEl,
   renderErrorState,
@@ -449,3 +450,9 @@ async function loadHome() {
 
 loadHome();
 setupAutoRefresh(loadHome, 30000);
+connectLiveUpdates(async () => {
+  await loadHome();
+  if (remInput.value.trim() !== '' && !resultBox.classList.contains('hidden')) {
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+  }
+});
