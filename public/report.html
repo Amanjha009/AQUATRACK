@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Report Empty Water Point — Campus Water Access</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/css/theme.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F5A623" stroke-width="2" aria-hidden="true">
+          <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path>
+        </svg>
+        <span>Campus Water Access</span>
+      </a>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      <nav id="site-nav" class="site-nav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="/find.html">Find Water</a>
+        <a href="/report.html" aria-current="page">Report</a>
+        <a href="/about.html">About</a>
+        <a href="/staff.html">Staff</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="container main-content">
+    <div id="offline-banner" class="banner banner-error hidden" role="alert"></div>
+
+    <section>
+      <h1>Report Empty Water Point</h1>
+      <p class="muted">No name, email, phone, or login required. Student reports await staff verification.</p>
+    </section>
+
+    <section class="card">
+      <div id="report-feedback" class="hidden" aria-live="polite"></div>
+
+      <form id="report-form" novalidate>
+        <div class="form-group">
+          <label for="water-point-select">Water point</label>
+          <select id="water-point-select" name="water_point_id" required>
+            <option value="">Loading water points...</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <p class="small"><strong>Status being reported: Empty</strong></p>
+        </div>
+
+        <div class="form-group">
+          <label for="report-note">Short note (optional)</label>
+          <textarea id="report-note" name="note" maxlength="200" placeholder="Optional details, e.g. empty during break"></textarea>
+          <span id="note-counter" class="small muted">0 / 200</span>
+        </div>
+
+        <button id="submit-report-btn" type="submit" class="btn btn-primary">Submit report</button>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="pending-heading">
+      <h2 id="pending-heading">Pending verification</h2>
+      <div id="pending-list">
+        <p class="muted">Loading pending reports...</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>IPS academic project, FET, Jain (Deemed-to-be University). Information and reporting only. Status is based on student reports and staff checks, not sensors.</p>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/report.js"></script>
+</body>
+</html>

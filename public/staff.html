@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Staff Console — Campus Water Access</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/css/theme.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F5A623" stroke-width="2" aria-hidden="true">
+          <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path>
+        </svg>
+        <span>Campus Water Access</span>
+      </a>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      <nav id="site-nav" class="site-nav" aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="/find.html">Find Water</a>
+        <a href="/report.html">Report</a>
+        <a href="/about.html">About</a>
+        <a href="/staff.html" aria-current="page">Staff</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="container main-content">
+    <div id="offline-banner" class="banner banner-error hidden" role="alert"></div>
+
+    <div class="banner banner-warn">
+      Demo-only staff access. Not production-grade authentication.
+    </div>
+
+    <div id="staff-feedback" class="hidden" aria-live="polite"></div>
+
+    <section id="login-section" class="card">
+      <h1>Staff Login</h1>
+      <form id="login-form">
+        <div class="form-group">
+          <label for="staff-pin">Staff PIN</label>
+          <input id="staff-pin" type="password" autocomplete="current-password" required placeholder="Enter staff PIN">
+        </div>
+        <button id="login-btn" type="submit" class="btn btn-primary">Sign in</button>
+      </form>
+    </section>
+
+    <div id="staff-dashboard" class="hidden main-content" style="padding: 0;">
+      <section class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+          <h1>Staff Console</h1>
+          <button id="logout-btn" type="button" class="btn btn-secondary">Log out</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Pending reports</h2>
+        <div id="staff-pending-list"><p class="muted">Loading...</p></div>
+      </section>
+
+      <section class="card">
+        <h2>Water points</h2>
+        <div id="staff-points-list"><p class="muted">Loading...</p></div>
+      </section>
+
+      <section class="card">
+        <h2>Add verified water point</h2>
+        <form id="add-point-form">
+          <div class="form-group">
+            <label for="add-name">Name</label>
+            <input id="add-name" type="text" minlength="3" maxlength="80" required>
+          </div>
+          <div class="form-group">
+            <label for="add-building">Building</label>
+            <input id="add-building" type="text" maxlength="80" required>
+          </div>
+          <div class="form-group">
+            <label for="add-floor">Floor</label>
+            <input id="add-floor" type="text" maxlength="30" required>
+          </div>
+          <div class="form-group">
+            <label for="add-landmark">Nearby classroom or landmark</label>
+            <input id="add-landmark" type="text" maxlength="80" required>
+          </div>
+          <div class="form-group">
+            <label for="add-desc">Description (optional)</label>
+            <textarea id="add-desc" maxlength="200"></textarea>
+          </div>
+          <div class="form-group">
+            <label style="display:flex; gap:10px; align-items:center;">
+              <input id="add-accessible" type="checkbox" style="width:20px; height:20px;">
+              <span>Students can access it</span>
+            </label>
+          </div>
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label for="add-w1">Walk there (min)</label>
+              <input id="add-w1" type="number" min="0" max="60" step="any">
+            </div>
+            <div class="form-group">
+              <label for="add-c">Collect water (min)</label>
+              <input id="add-c" type="number" min="0" max="60" step="any">
+            </div>
+            <div class="form-group">
+              <label for="add-w2">Walk back (min)</label>
+              <input id="add-w2" type="number" min="0" max="60" step="any">
+            </div>
+          </div>
+          <p class="small muted">Measure with a stopwatch from Classroom 301. Leave blank if not measured; the Break Time Check will skip this point.</p>
+          <div class="form-group" style="margin-top: 12px;">
+            <label style="display:flex; gap:10px; align-items:center;">
+              <input id="add-verified" type="checkbox" style="width:20px; height:20px;">
+              <span>I have physically visited and verified this location</span>
+            </label>
+          </div>
+          <button id="add-point-btn" type="submit" class="btn btn-primary" disabled>Add water point</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
+          <h2 style="margin:0;">Status history</h2>
+          <button id="download-csv-btn" type="button" class="btn btn-secondary">Download CSV</button>
+        </div>
+        <div id="staff-history-list"><p class="muted">Loading...</p></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>IPS academic project, FET, Jain (Deemed-to-be University). Information and reporting only. Status is based on student reports and staff checks, not sensors.</p>
+    </div>
+  </footer>
+
+  <script type="module" src="/js/staff.js"></script>
+</body>
+</html>

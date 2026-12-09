@@ -1,0 +1,516 @@
+import os
+import secrets
+import sqlite3
+from datetime import datetime, timezone
+
+from .status import compute_display_status
+
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def get_connection(db_path):
+    os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    return conn
+
+
+def init_db(db_path):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS water_points (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    building TEXT NOT NULL,
+                    floor TEXT NOT NULL,
+                    landmark TEXT NOT NULL,
+                    description TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('available', 'empty', 'not_verified')) DEFAULT 'not_verified',
+                    status_updated_at TEXT NULL,
+                    is_primary INTEGER NOT NULL DEFAULT 0,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    location_verified INTEGER NOT NULL DEFAULT 0,
+                    is_demo INTEGER NOT NULL DEFAULT 0,
+                    accessible INTEGER NOT NULL DEFAULT 0,
+                    walk_to_min REAL NULL,
+                    collect_min REAL NULL,
+                    walk_back_min REAL NULL,
+                    times_measured_at TEXT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    water_point_id TEXT NOT NULL REFERENCES water_points(id),
+                    reported_status TEXT NOT NULL CHECK (reported_status = 'empty'),
+                    note TEXT,
+                    submitted_at TEXT NOT NULL,
+                    verification_status TEXT NOT NULL CHECK (verification_status IN ('pending', 'confirmed', 'dismissed', 'resolved')) DEFAULT 'pending',
+                    reviewed_at TEXT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS status_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    water_point_id TEXT NOT NULL REFERENCES water_points(id),
+                    old_status TEXT,
+                    new_status TEXT NOT NULL,
+                    changed_at TEXT NOT NULL,
+                    source TEXT NOT NULL CHECK (source IN ('staff_update', 'report_confirmed', 'refilled')),
+                    note TEXT
+                );
+                """
+            )
+            _seed_primary_if_empty(conn)
+    finally:
+        conn.close()
+
+
+def _seed_primary_if_empty(conn):
+    count = conn.execute("SELECT COUNT(*) AS c FROM water_points").fetchone()["c"]
+    if count == 0:
+        conn.execute(
+            """
+            INSERT INTO water_points (
+                id, name, building, floor, landmark, description,
+                status, status_updated_at, is_primary, is_active,
+                location_verified, is_demo, accessible,
+                walk_to_min, collect_min, walk_back_min, times_measured_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "wp-301",
+                "Water point near Classroom 301",
+                "To be verified",
+                "3rd floor",
+                "Classroom 301",
+                None,
+                "not_verified",
+                None,
+                1,
+                1,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+                now_iso(),
+            ),
+        )
+
+
+def reset_db(db_path):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM status_history")
+            conn.execute("DELETE FROM reports")
+            conn.execute("DELETE FROM water_points")
+            _seed_primary_if_empty(conn)
+    finally:
+        conn.close()
+
+
+def _format_point(conn, row):
+    if row is None:
+        return None
+    pt = dict(row)
+    pending_count = conn.execute(
+        "SELECT COUNT(*) AS c FROM reports WHERE water_point_id = ? AND verification_status = 'pending'",
+        (pt["id"],),
+    ).fetchone()["c"]
+    computed = compute_display_status(pt, pending_count)
+
+    w1 = pt["walk_to_min"]
+    c = pt["collect_min"]
+    w2 = pt["walk_back_min"]
+    trip_minutes = (
+        round(float(w1) + float(c) + float(w2), 2)
+        if (w1 is not None and c is not None and w2 is not None)
+        else None
+    )
+    refill_row = conn.execute(
+        "SELECT changed_at FROM status_history WHERE water_point_id = ? AND source = 'refilled' ORDER BY changed_at DESC, id DESC LIMIT 1",
+        (pt["id"],),
+    ).fetchone()
+    last_refilled_at = refill_row["changed_at"] if refill_row else None
+
+    return {
+        "id": pt["id"],
+        "name": pt["name"],
+        "building": pt["building"],
+        "floor": pt["floor"],
+        "landmark": pt["landmark"],
+        "description": pt["description"],
+        "status": pt["status"],
+        "display_status": computed["display_status"],
+        "display_label": computed["display_label"],
+        "status_updated_at": pt["status_updated_at"],
+        "is_stale": computed["is_stale"],
+        "is_primary": bool(pt["is_primary"]),
+        "is_demo": bool(pt["is_demo"]),
+        "location_verified": bool(pt["location_verified"]),
+        "pending_report_count": computed["pending_report_count"],
+        "accessible": bool(pt["accessible"]),
+        "walk_to_min": w1,
+        "collect_min": c,
+        "walk_back_min": w2,
+        "trip_minutes": trip_minutes,
+        "times_measured_at": pt["times_measured_at"],
+        "last_refilled_at": last_refilled_at,
+    }
+
+
+def list_active_water_points(db_path):
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT * FROM water_points WHERE is_active = 1 ORDER BY is_primary DESC, name ASC"
+        ).fetchall()
+        return [_format_point(conn, r) for r in rows]
+    finally:
+        conn.close()
+
+
+def get_primary_water_point(db_path):
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            "SELECT * FROM water_points WHERE is_active = 1 AND is_primary = 1 LIMIT 1"
+        ).fetchone()
+        return _format_point(conn, row)
+    finally:
+        conn.close()
+
+
+def create_report(db_path, water_point_id, note):
+    conn = get_connection(db_path)
+    try:
+        point = conn.execute(
+            "SELECT id FROM water_points WHERE id = ? AND is_active = 1",
+            (water_point_id,),
+        ).fetchone()
+        if not point:
+            return None, "not_found"
+
+        ts = now_iso()
+        with conn:
+            cur = conn.execute(
+                "INSERT INTO reports (water_point_id, reported_status, note, submitted_at, verification_status) VALUES (?, 'empty', ?, ?, 'pending')",
+                (water_point_id, note, ts),
+            )
+            report_id = cur.lastrowid
+
+        return {
+            "id": report_id,
+            "water_point_id": water_point_id,
+            "submitted_at": ts,
+            "verification_status": "pending",
+        }, None
+    finally:
+        conn.close()
+
+
+def list_public_pending_reports(db_path):
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT r.id, w.name AS water_point_name, r.submitted_at
+            FROM reports r
+            JOIN water_points w ON w.id = r.water_point_id
+            WHERE r.verification_status = 'pending' AND w.is_active = 1
+            ORDER BY r.submitted_at DESC, r.id DESC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def list_staff_reports(db_path, verification="pending"):
+    conn = get_connection(db_path)
+    try:
+        where = "" if verification == "all" else "WHERE r.verification_status = 'pending'"
+        rows = conn.execute(
+            f"""
+            SELECT r.id, r.water_point_id, w.name AS water_point_name,
+                   r.reported_status, r.note, r.submitted_at,
+                   r.verification_status, r.reviewed_at
+            FROM reports r
+            JOIN water_points w ON w.id = r.water_point_id
+            {where}
+            ORDER BY r.submitted_at DESC, r.id DESC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def confirm_report(db_path, report_id):
+    conn = get_connection(db_path)
+    try:
+        report = conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
+        if not report:
+            return None, "not_found"
+        if report["verification_status"] != "pending":
+            return None, "conflict"
+
+        point = conn.execute(
+            "SELECT * FROM water_points WHERE id = ?", (report["water_point_id"],)
+        ).fetchone()
+        ts = now_iso()
+
+        with conn:
+            conn.execute(
+                "UPDATE reports SET verification_status = 'confirmed', reviewed_at = ? WHERE water_point_id = ? AND verification_status = 'pending'",
+                (ts, report["water_point_id"]),
+            )
+            conn.execute(
+                "UPDATE water_points SET status = 'empty', status_updated_at = ? WHERE id = ?",
+                (ts, report["water_point_id"]),
+            )
+            conn.execute(
+                "INSERT INTO status_history (water_point_id, old_status, new_status, changed_at, source, note) VALUES (?, ?, 'empty', ?, 'report_confirmed', ?)",
+                (
+                    report["water_point_id"],
+                    point["status"] if point else None,
+                    ts,
+                    report["note"] or f"Confirmed report #{report_id}",
+                ),
+            )
+
+        updated = conn.execute(
+            "SELECT * FROM water_points WHERE id = ?", (report["water_point_id"],)
+        ).fetchone()
+        return _format_point(conn, updated), None
+    finally:
+        conn.close()
+
+
+def dismiss_report(db_path, report_id):
+    conn = get_connection(db_path)
+    try:
+        report = conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
+        if not report:
+            return None, "not_found"
+        if report["verification_status"] != "pending":
+            return None, "conflict"
+
+        ts = now_iso()
+        with conn:
+            conn.execute(
+                "UPDATE reports SET verification_status = 'dismissed', reviewed_at = ? WHERE id = ?",
+                (ts, report_id),
+            )
+        updated = conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
+        return dict(updated), None
+    finally:
+        conn.close()
+
+
+def mark_refilled(db_path, wp_id):
+    conn = get_connection(db_path)
+    try:
+        point = conn.execute(
+            "SELECT * FROM water_points WHERE id = ? AND is_active = 1", (wp_id,)
+        ).fetchone()
+        if not point:
+            return None, "not_found"
+
+        ts = now_iso()
+        with conn:
+            conn.execute(
+                "UPDATE water_points SET status = 'available', status_updated_at = ? WHERE id = ?",
+                (ts, wp_id),
+            )
+            conn.execute(
+                "UPDATE reports SET verification_status = 'resolved', reviewed_at = ? WHERE water_point_id = ? AND verification_status = 'pending'",
+                (ts, wp_id),
+            )
+            conn.execute(
+                "INSERT INTO status_history (water_point_id, old_status, new_status, changed_at, source, note) VALUES (?, ?, 'available', ?, 'refilled', ?)",
+                (wp_id, point["status"], ts, "Marked refilled by staff"),
+            )
+
+        updated = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
+        return _format_point(conn, updated), None
+    finally:
+        conn.close()
+
+
+def set_point_status(db_path, wp_id, status, note):
+    conn = get_connection(db_path)
+    try:
+        point = conn.execute(
+            "SELECT * FROM water_points WHERE id = ? AND is_active = 1", (wp_id,)
+        ).fetchone()
+        if not point:
+            return None, "not_found"
+
+        ts = now_iso()
+        with conn:
+            conn.execute(
+                "UPDATE water_points SET status = ?, status_updated_at = ? WHERE id = ?",
+                (status, ts, wp_id),
+            )
+            conn.execute(
+                "UPDATE reports SET verification_status = 'resolved', reviewed_at = ? WHERE water_point_id = ? AND verification_status = 'pending'",
+                (ts, wp_id),
+            )
+            conn.execute(
+                "INSERT INTO status_history (water_point_id, old_status, new_status, changed_at, source, note) VALUES (?, ?, ?, ?, 'staff_update', ?)",
+                (wp_id, point["status"], status, ts, note),
+            )
+
+        updated = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
+        return _format_point(conn, updated), None
+    finally:
+        conn.close()
+
+
+def create_water_point(db_path, payload, is_demo=0):
+    conn = get_connection(db_path)
+    try:
+        wp_id = f"wp-{secrets.token_hex(3)}"
+        ts = now_iso()
+        all_measured = (
+            payload["walk_to_min"] is not None
+            and payload["collect_min"] is not None
+            and payload["walk_back_min"] is not None
+        )
+        measured_at = ts if all_measured else None
+
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO water_points (
+                    id, name, building, floor, landmark, description,
+                    status, status_updated_at, is_primary, is_active,
+                    location_verified, is_demo, accessible,
+                    walk_to_min, collect_min, walk_back_min, times_measured_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'not_verified', NULL, 0, 1, 1, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    wp_id,
+                    payload["name"],
+                    payload["building"],
+                    payload["floor"],
+                    payload["landmark"],
+                    payload["description"],
+                    1 if is_demo else 0,
+                    payload["accessible"],
+                    payload["walk_to_min"],
+                    payload["collect_min"],
+                    payload["walk_back_min"],
+                    measured_at,
+                    ts,
+                ),
+            )
+
+        row = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
+        return _format_point(conn, row)
+    finally:
+        conn.close()
+
+
+def update_water_point(db_path, wp_id, payload):
+    conn = get_connection(db_path)
+    try:
+        point = conn.execute(
+            "SELECT * FROM water_points WHERE id = ? AND is_active = 1", (wp_id,)
+        ).fetchone()
+        if not point:
+            return None, "not_found"
+
+        all_measured = (
+            payload["walk_to_min"] is not None
+            and payload["collect_min"] is not None
+            and payload["walk_back_min"] is not None
+        )
+        measured_at = now_iso() if all_measured else None
+
+        with conn:
+            conn.execute(
+                """
+                UPDATE water_points
+                SET name = ?, building = ?, floor = ?, landmark = ?, description = ?,
+                    accessible = ?, walk_to_min = ?, collect_min = ?, walk_back_min = ?,
+                    times_measured_at = ?
+                WHERE id = ?
+                """,
+                (
+                    payload["name"],
+                    payload["building"],
+                    payload["floor"],
+                    payload["landmark"],
+                    payload["description"],
+                    payload["accessible"],
+                    payload["walk_to_min"],
+                    payload["collect_min"],
+                    payload["walk_back_min"],
+                    measured_at,
+                    wp_id,
+                ),
+            )
+
+        updated = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
+        return _format_point(conn, updated), None
+    finally:
+        conn.close()
+
+
+def soft_delete_water_point(db_path, wp_id):
+    conn = get_connection(db_path)
+    try:
+        point = conn.execute(
+            "SELECT * FROM water_points WHERE id = ? AND is_active = 1", (wp_id,)
+        ).fetchone()
+        if not point:
+            return "not_found"
+        if point["is_primary"]:
+            return "forbidden_primary"
+        with conn:
+            conn.execute("UPDATE water_points SET is_active = 0 WHERE id = ?", (wp_id,))
+        return None
+    finally:
+        conn.close()
+
+
+def list_history(db_path, water_point_id=None):
+    conn = get_connection(db_path)
+    try:
+        if water_point_id:
+            rows = conn.execute(
+                """
+                SELECT h.id, h.water_point_id, w.name AS water_point_name,
+                       h.old_status, h.new_status, h.changed_at, h.source, h.note
+                FROM status_history h
+                JOIN water_points w ON w.id = h.water_point_id
+                WHERE h.water_point_id = ?
+                ORDER BY h.changed_at DESC, h.id DESC
+                """,
+                (water_point_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT h.id, h.water_point_id, w.name AS water_point_name,
+                       h.old_status, h.new_status, h.changed_at, h.source, h.note
+                FROM status_history h
+                JOIN water_points w ON w.id = h.water_point_id
+                ORDER BY h.changed_at DESC, h.id DESC
+                """
+            ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
