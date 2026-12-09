@@ -23,7 +23,7 @@ const historyList = document.getElementById('staff-history-list');
 
 const addForm = document.getElementById('add-point-form');
 const addVerifiedCheckbox = document.getElementById('add-verified');
-const addPointBtn = document.getElementById('add-point-btn');
+const addVerifyError = document.getElementById('add-verify-error');
 const addMapPickerEl = document.getElementById('add-map-picker');
 const downloadCsvBtn = document.getElementById('download-csv-btn');
 let addMapPicker = null;
@@ -45,7 +45,9 @@ function showDashboardView() {
 }
 
 addVerifiedCheckbox.addEventListener('change', () => {
-  addPointBtn.disabled = !addVerifiedCheckbox.checked;
+  if (addVerifiedCheckbox.checked && addVerifyError) {
+    addVerifyError.classList.add('hidden');
+  }
 });
 
 function parseOptionalNumber(raw) {
@@ -386,6 +388,8 @@ async function loadStaffData() {
         container: addMapPickerEl,
         otherPoints: points.filter((p) => p.lat !== null && p.lng !== null),
       });
+    } else if (addMapPicker) {
+      setTimeout(() => addMapPicker.invalidateSize(), 50);
     }
   } catch (err) {
     if (err.isNetwork) {
@@ -441,6 +445,17 @@ logoutBtn.addEventListener('click', () => {
 
 addForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!addVerifiedCheckbox.checked) {
+    if (addVerifyError) {
+      addVerifyError.textContent =
+        "Please check 'I have physically visited and verified this location' before adding this water point.";
+      addVerifyError.classList.remove('hidden');
+    }
+    addVerifiedCheckbox.focus();
+    return;
+  }
+  if (addVerifyError) addVerifyError.classList.add('hidden');
+
   let loc = { lat: null, lng: null, accuracy_m: null, position_source: null };
   if (addMapPicker) {
     try {
@@ -466,7 +481,6 @@ addForm.addEventListener('submit', async (e) => {
   await handleAction('/api/staff/water-points', 'POST', payload, 'Added verified water point.');
   addForm.reset();
   if (addMapPicker) addMapPicker.reset();
-  addPointBtn.disabled = true;
 });
 
 downloadCsvBtn.addEventListener('click', async () => {

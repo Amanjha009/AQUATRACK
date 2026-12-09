@@ -98,7 +98,12 @@ export function createMapPicker({
         readOnlyMeta.textContent = '';
       }
       if (currentSource === 'gps' && currentAcc !== null) {
-        statusLine.textContent = `Accuracy about ${Math.round(currentAcc)} m (GPS). Indoor accuracy is often poor. Check the pin and drag it if needed.`;
+        const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '');
+        if (!isMobile || currentAcc < 5) {
+          statusLine.textContent = `Approximate browser/network location (reported accuracy ~${Math.round(currentAcc)} m). Verify and drag the pin manually—indoor/desktop accuracy is often unreliable.`;
+        } else {
+          statusLine.textContent = `Accuracy about ${Math.round(currentAcc)} m (GPS). Indoor accuracy is often poor. Check the pin and drag it if needed.`;
+        }
       } else {
         statusLine.textContent = '';
       }
