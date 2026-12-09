@@ -21,6 +21,15 @@ let userEditedBreakInput = false;
 remInput.addEventListener('input', () => {
   userEditedBreakInput = true;
 });
+
+document.querySelectorAll('[data-preset-min]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    remInput.value = btn.getAttribute('data-preset-min');
+    userEditedBreakInput = true;
+    prefillNote.textContent = `Selected timetable preset: ${btn.textContent}. You can edit this value.`;
+    prefillNote.classList.remove('hidden');
+  });
+});
 const resultBox = document.getElementById('break-check-result');
 const timelineWrap = document.getElementById('route-timeline-wrap');
 const traceWrap = document.getElementById('trace-wrap');

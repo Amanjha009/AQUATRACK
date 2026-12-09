@@ -55,6 +55,10 @@
         <div class="form-group">
           <label for="remaining-minutes">Minutes left in my break</label>
           <input id="remaining-minutes" type="number" min="0" max="240" step="any" required placeholder="e.g. 8">
+          <div class="btn-row" style="margin-top: 6px;">
+            <button type="button" class="btn btn-secondary" data-preset-min="15">Short Break (15 min)</button>
+            <button type="button" class="btn btn-secondary" data-preset-min="50">Lunch Break (50 min)</button>
+          </div>
           <span id="break-prefill-note" class="small muted hidden"></span>
         </div>
         <div class="form-group">

@@ -100,7 +100,7 @@ export function createMapPicker({
       if (currentSource === 'gps' && currentAcc !== null) {
         const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '');
         if (!isMobile || currentAcc < 5) {
-          statusLine.textContent = `Approximate browser/network location (reported accuracy ~${Math.round(currentAcc)} m). Verify and drag the pin manually—indoor/desktop accuracy is often unreliable.`;
+          statusLine.textContent = `Browser location (reported accuracy ~${Math.round(currentAcc)} m — verify and drag pin manually; indoor accuracy is often low)`;
         } else {
           statusLine.textContent = `Accuracy about ${Math.round(currentAcc)} m (GPS). Indoor accuracy is often poor. Check the pin and drag it if needed.`;
         }
@@ -110,7 +110,7 @@ export function createMapPicker({
     } else {
       readOnlyMeta.textContent = '';
       if (otherPoints.length === 0) {
-        statusLine.textContent = 'No location set yet. Use your location or tap the map.';
+        statusLine.textContent = 'No location set yet. Use your location, tap the map, or paste coordinates.';
       } else {
         statusLine.textContent = '';
       }
