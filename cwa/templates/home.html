@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Campus Water Access — Home{% endblock %}
+{% block content %}
+<section><h1>Campus Water Access</h1><p class="muted">Third Floor — Near Classroom 301</p></section>
+<section class="card">
+  <h2>Classroom 301 status</h2>
+  {% if primary %}
+  <p><strong>{{ primary.display_label }}</strong></p>
+  {% if primary.status_updated_at %}<p class="small muted">Updated: {{ primary.status_updated_at }}</p>{% endif %}
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Break Time Check</h2>
+  {% if flash_message %}<div class="banner banner-error">{{ flash_message }}</div>{% endif %}
+  <form method="post" action="/" novalidate>
+    <div class="form-group">
+      <label for="remaining-minutes">Minutes left in my break</label>
+      <input id="remaining-minutes" name="remaining_minutes" type="number" min="0" max="240" step="any" required value="{{ remaining if remaining is defined else '' }}">
+    </div>
+    <div class="form-group">
+      <label for="bucket-status">Bucket right now</label>
+      <select id="bucket-status" name="bucket_status">
+        <option value="">Use recorded status</option>
+        <option value="present">I see water in it (Present)</option>
+        <option value="empty">I see it empty (Empty)</option>
+        <option value="unknown">I am not sure (Unknown)</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Check my break</button>
+  </form>
+  {% if break_result %}
+  <div class="banner {% if break_result.code in ['FITS','PRESENT'] %}banner-success{% else %}banner-warn{% endif %}" style="margin-top:16px">
+    <strong>{{ break_result.code }}</strong>
+    {% if break_result.best %}<p>Best alternative: {{ break_result.best.name }} ({{ break_result.best.trip_minutes }} minutes)</p>{% endif %}
+  </div>
+  {% if break_result.trace %}
+  <details style="margin-top:12px"><summary>Show how this was decided</summary>
+    <ul>{% for item in break_result.trace %}<li>{{ item.name }}: {{ item.reason }}{% if item.trip_minutes is not none %} — {{ item.trip_minutes }} min{% endif %}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

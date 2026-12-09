@@ -168,6 +168,29 @@ class TestCampusWaterApi(unittest.TestCase):
         self.assertEqual(len(pts2), 2)
         self.assertEqual(pts2[0]["display_status"], "available")
 
+    def test_1_server_rendered_forms_and_staff_session(self):
+        response = self.client.post(
+            "/report.html",
+            data={"water_point_id": "wp-301", "note": "Python-only form report"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Report #", response.data)
+
+        login = self.client.post("/staff.html", data={"pin": "demo1234"})
+        self.assertEqual(login.status_code, 302)
+
+        dashboard = self.client.get("/staff.html")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn(b"Staff Console", dashboard.data)
+        self.assertIn(b"Python-only form report", dashboard.data)
+
+        history = self.client.get("/staff/history.csv")
+        self.assertEqual(history.status_code, 200)
+        self.assertIn(b"water_point_name", history.data)
+
+        logout = self.client.post("/staff/logout")
+        self.assertEqual(logout.status_code, 302)
+
     def test_breaks_endpoint_and_timetable_windows(self):
         res = self.client.get("/api/breaks")
         self.assertEqual(res.status_code, 200)
