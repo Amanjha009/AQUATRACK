@@ -275,7 +275,7 @@ def staff_page():
     if request.method == "POST":
         action = request.form.get("action", "")
 
-        if action == "login":
+        if action == "login" or (not action and "pin" in request.form):
             client_key = request.remote_addr or "local"
             if _web_login_limiter.is_limited(client_key):
                 error_msg = "Too many attempts. Try again in a few minutes."
@@ -423,6 +423,12 @@ def staff_page():
         success_msg=success_msg,
         format_ist=format_ist,
     )
+
+
+@web_bp.post("/staff/logout")
+def staff_logout_web():
+    session.pop("staff_token", None)
+    return redirect(url_for("web.staff_page"))
 
 
 @web_bp.get("/staff/history.csv")

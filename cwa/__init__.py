@@ -41,7 +41,11 @@ def create_app(test_config=None):
         static_folder=public_dir,
         static_url_path="",
     )
-    app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+    app.secret_key = (
+        os.environ.get("FLASK_SECRET_KEY")
+        or os.environ.get("CWA_SECRET_KEY")
+        or secrets.token_hex(32)
+    )
     app.config["DB_PATH"] = os.environ.get("CWA_DB_PATH") or default_db
     app.config["MAX_CONTENT_LENGTH"] = 10 * 1024
 
