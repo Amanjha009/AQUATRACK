@@ -7,7 +7,6 @@ from .breakcheck import break_check
 from .config import get_current_break_status
 from .db import (
     create_report,
-    get_campus_center,
     get_primary_water_point,
     list_active_water_points,
     list_public_pending_reports,
@@ -76,21 +75,6 @@ def pending_reports():
 @public_bp.get("/breaks")
 def breaks_info():
     return jsonify(get_current_break_status())
-
-
-@public_bp.get("/map-config")
-def map_config():
-    enabled_flag = os.environ.get("ENABLE_MAP", "0").strip() == "1"
-    api_key = os.environ.get("GOOGLE_MAPS_API_KEY", "").strip()
-    enabled = enabled_flag and bool(api_key)
-    center = get_campus_center(current_app.config["DB_PATH"]) if enabled else None
-    return jsonify(
-        {
-            "enabled": enabled,
-            "api_key": api_key if enabled else "",
-            "campus_center": center,
-        }
-    )
 
 
 @public_bp.get("/stream")

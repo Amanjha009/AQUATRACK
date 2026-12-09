@@ -5,21 +5,19 @@ from flask import Blueprint, Response, current_app, jsonify, request
 from .auth import issue_token, require_staff, verify_pin
 from .live import publish_change
 from .db import (
+    clear_water_point_location,
     confirm_report,
     create_water_point,
     dismiss_report,
     list_history,
     list_staff_reports,
     mark_refilled,
-    set_campus_center,
-    set_point_location,
     set_point_status,
     soft_delete_water_point,
     update_water_point,
 )
 from .validate import (
     RateLimiter,
-    validate_lat_lng,
     validate_pin,
     validate_status_update,
     validate_water_point,
@@ -34,7 +32,7 @@ def login():
     client_key = request.remote_addr or "local"
     if _login_limiter.is_limited(client_key):
         return (
-            jsonify({"error": "Too many failed login attempts. Please wait 10 minutes."}),
+            jsonify({"error": "Too many attempts. Try again in a few minutes."}),
             429,
         )
 
@@ -45,10 +43,10 @@ def login():
 
     if not verify_pin(payload["pin"]):
         _login_limiter.record(client_key)
-        return jsonify({"error": "Incorrect staff PIN."}), 401
+        return jsonify({"error": "Incorrect PIN"}), 401
 
     _login_limiter.reset(client_key)
-    return jsonify(issue_token())
+    return jsonify(issue_token(current_app.config["DB_PATH"]))
 
 
 @staff_bp.get("/reports")
@@ -149,33 +147,14 @@ def staff_delete_water_point(wp_id):
     return jsonify({"ok": True})
 
 
-@staff_bp.patch("/water-points/<wp_id>/location")
+@staff_bp.delete("/water-points/<wp_id>/location")
 @require_staff
-def staff_set_location(wp_id):
-    body = request.get_json(silent=False)
-    payload, err = validate_lat_lng(body)
-    if err:
-        return jsonify({"error": err}), 400
-    point, db_err = set_point_location(
-        current_app.config["DB_PATH"], wp_id, payload["lat"], payload["lng"]
-    )
+def staff_clear_location(wp_id):
+    point, db_err = clear_water_point_location(current_app.config["DB_PATH"], wp_id)
     if db_err == "not_found":
         return jsonify({"error": "Water point not found."}), 404
     publish_change(wp_id)
     return jsonify(point)
-
-
-@staff_bp.put("/campus-center")
-@require_staff
-def staff_set_campus_center():
-    body = request.get_json(silent=False)
-    payload, err = validate_lat_lng(body)
-    if err:
-        return jsonify({"error": err}), 400
-    center = set_campus_center(
-        current_app.config["DB_PATH"], payload["lat"], payload["lng"]
-    )
-    return jsonify(center)
 
 
 @staff_bp.get("/history")

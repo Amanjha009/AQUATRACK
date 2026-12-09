@@ -50,7 +50,9 @@ Open `http://localhost:3000` in your browser.
 - Relies on students and staff to report and verify status; no sensors or notifications.
 - Demo-only staff PIN authentication; runs locally on one laptop.
 
-## Optional Outdoor Map View (Off by Default)
-1. In `.env`, set `ENABLE_MAP=1` and `GOOGLE_MAPS_API_KEY=<your-key>`.
-2. **Important Google Cloud security & cost steps:** Restrict the API key by **HTTP referrer** (`http://127.0.0.1:3000/*`, `http://localhost:3000/*`) in Google Cloud Console and set a **billing budget alert**.
-3. To switch it off at any time, set `ENABLE_MAP=0` (or remove the key) and restart the server. The Break Time Check and schematic route timeline never use Google Maps or Directions APIs.
+## Optional Outdoor Map & Staff Pin Picker (Leaflet + OpenStreetMap)
+- **No API key or billing required:** Uses locally vendored Leaflet (`public/vendor/leaflet/`) and OpenStreetMap standard tiles (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`, attribution `© OpenStreetMap contributors`).
+- **Tile usage policy:** Low-volume academic use only; no bulk downloading, prefetching, or server-side tile caching.
+- **How to place a pin (Staff page):** Use **Use my current location** (GPS), tap/drag on the map, or type/paste `lat, lng` coordinates.
+- **GPS on phones note:** Browsers allow geolocation (`Use my current location`) only on `https://` or `http://localhost`. When opening `http://<laptop-IP>:3000` on a phone over Wi-Fi, GPS will be blocked by the browser; copy coordinates from a maps app and paste `"lat, lng"` into the Latitude field instead.
+- **Optional:** Leaving location blank works identically; the Break Time Check and route timeline never use map coordinates or distances.

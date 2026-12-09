@@ -203,43 +203,115 @@ class TestCampusWaterApi(unittest.TestCase):
         unsubscribe(q)
         self.assertEqual(subscriber_count(), before)
 
-    def test_4b_map_off_and_location_validation_and_breakcheck_invariant(self):
-        os.environ["ENABLE_MAP"] = "0"
-        os.environ["GOOGLE_MAPS_API_KEY"] = ""
-        cfg_off = self.client.get("/api/map-config").get_json()
-        self.assertFalse(cfg_off["enabled"])
+    def test_5_0_staff_session_persists_across_restart_and_expired_rejected(self):
+        login = self.client.post("/api/staff/login", json={"pin": "demo1234"})
+        self.assertEqual(login.status_code, 200)
+        token = login.get_json()["token"]
 
-        # Map page serves cleanly when off
-        map_page = self.client.get("/map.html")
-        self.assertEqual(map_page.status_code, 200)
+        # Re-create Flask app against same SQLite file (simulates server restart)
+        app_restarted = create_app({"TESTING": True, "DB_PATH": self.db_path})
+        client_restarted = app_restarted.test_client()
+        ok = client_restarted.get(
+            "/api/staff/reports", headers={"Authorization": f"Bearer {token}"}
+        )
+        self.assertEqual(ok.status_code, 200)
 
+        # Force-expire token in SQLite and confirm 401
+        from cwa.auth import hash_token
+        from cwa.db import get_connection
+
+        conn = get_connection(self.db_path)
+        with conn:
+            conn.execute(
+                "UPDATE staff_sessions SET expires_at = '2020-01-01T00:00:00Z' WHERE token_hash = ?",
+                (hash_token(token),),
+            )
+        conn.close()
+        expired = client_restarted.get(
+            "/api/staff/reports", headers={"Authorization": f"Bearer {token}"}
+        )
+        self.assertEqual(expired.status_code, 401)
+
+    def test_5_2_location_validation_visibility_clear_and_history(self):
         headers = self._login()
-        # Reject invalid lat/lng
-        for bad in ({"lat": 91, "lng": 77}, {"lat": 12, "lng": -181}, {"lat": "x", "lng": 77}):
-            res = self.client.patch(
-                "/api/staff/water-points/wp-301/location",
+
+        # Invalid lat/lng, missing pair, bad source
+        for bad in (
+            {"lat": 91, "lng": 77},
+            {"lat": 12, "lng": -181},
+            {"lat": 12.34},
+            {"lat": 12.34, "lng": 77.56, "position_source": "invalid"},
+        ):
+            res = self.client.post(
+                "/api/staff/water-points",
                 headers=headers,
-                json=bad,
+                json={
+                    "name": "Test Point",
+                    "building": "Block",
+                    "floor": "1st",
+                    "landmark": "Hall",
+                    "location_verified": True,
+                    **bad,
+                },
             )
             self.assertEqual(res.status_code, 400)
 
-        # Valid lat/lng accepted
-        ok = self.client.patch(
-            "/api/staff/water-points/wp-301/location",
+        # Valid create with 7-decimal coordinates (trimmed to 6)
+        created = self.client.post(
+            "/api/staff/water-points",
             headers=headers,
-            json={"lat": 12.6418, "lng": 77.4404},
+            json={
+                "name": "Test Point",
+                "building": "Block",
+                "floor": "1st",
+                "landmark": "Hall",
+                "accessible": True,
+                "walk_to_min": 2,
+                "collect_min": 1,
+                "walk_back_min": 2,
+                "lat": 12.3456789,
+                "lng": 77.1234567,
+                "accuracy_m": 18.4,
+                "position_source": "gps",
+                "location_verified": True,
+            },
         )
-        self.assertEqual(ok.status_code, 200)
-        self.assertEqual(ok.get_json()["lat"], 12.6418)
+        self.assertEqual(created.status_code, 201)
+        pt = created.get_json()
+        self.assertEqual(pt["lat"], 12.345679)
+        self.assertEqual(pt["lng"], 77.123457)
+        self.assertEqual(pt["position_source"], "gps")
+        self.assertIsNotNone(pt["position_set_at"])
 
-        # Break Time Check output is identical with map off vs map on
-        bc_off = self.client.post("/api/break-check", json={"remaining_minutes": 10}).get_json()
-        os.environ["ENABLE_MAP"] = "1"
-        os.environ["GOOGLE_MAPS_API_KEY"] = "test-key"
-        bc_on = self.client.post("/api/break-check", json={"remaining_minutes": 10}).get_json()
-        self.assertEqual(bc_off, bc_on)
-        os.environ["ENABLE_MAP"] = "0"
-        os.environ["GOOGLE_MAPS_API_KEY"] = ""
+        # Unverified point (wp-301 has location_verified=0) never exposes coordinates publicly
+        from cwa.db import get_connection
+
+        conn = get_connection(self.db_path)
+        with conn:
+            conn.execute(
+                "UPDATE water_points SET lat = 12.0, lng = 77.0 WHERE id = 'wp-301'"
+            )
+        conn.close()
+        primary = self.client.get("/api/water-points/primary").get_json()
+        self.assertIsNone(primary["lat"])
+        self.assertIsNone(primary["lng"])
+
+        # Break Time Check ignores map coordinates completely
+        bc_with_loc = self.client.post("/api/break-check", json={"remaining_minutes": 10}).get_json()
+        cleared = self.client.delete(
+            f"/api/staff/water-points/{pt['id']}/location", headers=headers
+        )
+        self.assertEqual(cleared.status_code, 200)
+        self.assertIsNone(cleared.get_json()["lat"])
+        bc_without_loc = self.client.post("/api/break-check", json={"remaining_minutes": 10}).get_json()
+        self.assertEqual(bc_with_loc, bc_without_loc)
+
+        conn = get_connection(self.db_path)
+        hist_count = conn.execute(
+            "SELECT COUNT(*) FROM location_history WHERE water_point_id = ?", (pt["id"],)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(hist_count, 2)
 
 
 if __name__ == "__main__":

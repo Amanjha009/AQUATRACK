@@ -377,6 +377,41 @@ th { color: var(--teal-deep); font-weight: 700; }
   .card-flash { animation: none; }
 }
 
+.map-picker-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 12px;
+  margin-bottom: 16px;
+  background: #FAFDFE;
+}
+.leaflet-box {
+  width: 100%;
+  height: 280px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  margin-top: 8px;
+}
+.leaflet-box-tall {
+  height: 360px;
+}
+@media (min-width: 768px) {
+  .leaflet-box { height: 360px; }
+  .leaflet-box-tall { height: 440px; }
+}
+.coord-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin-top: 12px;
+}
+@media (min-width: 600px) {
+  .coord-grid { grid-template-columns: 1fr 1fr; }
+}
+.cwa-map-marker {
+  background: transparent;
+  border: none;
+}
+
 @media print {
   .site-header, .btn, .chips, .nav-toggle, form { display: none !important; }
   body { background: #FFFFFF; }

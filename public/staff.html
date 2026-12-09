@@ -6,6 +6,7 @@
   <title>Staff Console — Campus Water Access</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/css/theme.css">
 </head>
 <body>
@@ -22,6 +23,7 @@
       <nav id="site-nav" class="site-nav" aria-label="Primary">
         <a href="/">Home</a>
         <a href="/find.html">Find Water</a>
+        <a href="/map.html">Map</a>
         <a href="/report.html">Report</a>
         <a href="/about.html">About</a>
         <a href="/staff.html" aria-current="page">Staff</a>
@@ -111,6 +113,7 @@
             </div>
           </div>
           <p class="small muted">Measure with a stopwatch from Classroom 301. Leave blank if not measured; the Break Time Check will skip this point.</p>
+          <div id="add-map-picker"></div>
           <div class="form-group" style="margin-top: 12px;">
             <label style="display:flex; gap:10px; align-items:center;">
               <input id="add-verified" type="checkbox" style="width:20px; height:20px;">
@@ -119,18 +122,6 @@
           </div>
           <button id="add-point-btn" type="submit" class="btn btn-primary" disabled>Add water point</button>
         </form>
-      </section>
-
-      <section id="staff-map-section" class="card hidden">
-        <h2>Place on map (Optional Outdoor View)</h2>
-        <p class="small muted">Select a water point or "Campus view centre", then click the map once to save its outdoor coordinates.</p>
-        <div class="form-group">
-          <label for="map-target-select">Target to place</label>
-          <select id="map-target-select">
-            <option value="__center__">Campus view centre</option>
-          </select>
-        </div>
-        <div id="staff-map-canvas" style="width:100%; height:340px; border-radius:10px; border:1px solid #D9E8EB;"></div>
       </section>
 
       <section class="card">
@@ -149,6 +140,7 @@
     </div>
   </footer>
 
+  <script src="/vendor/leaflet/leaflet.js"></script>
   <script type="module" src="/js/staff.js"></script>
 </body>
 </html>

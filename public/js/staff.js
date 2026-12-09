@@ -1,4 +1,5 @@
 import { apiRequest, getStaffToken, setStaffToken } from './api.js';
+import { createMapPicker } from './map_picker.js';
 import {
   createEl,
   createStatusBadge,
@@ -23,11 +24,9 @@ const historyList = document.getElementById('staff-history-list');
 const addForm = document.getElementById('add-point-form');
 const addVerifiedCheckbox = document.getElementById('add-verified');
 const addPointBtn = document.getElementById('add-point-btn');
+const addMapPickerEl = document.getElementById('add-map-picker');
 const downloadCsvBtn = document.getElementById('download-csv-btn');
-const staffMapSection = document.getElementById('staff-map-section');
-const mapTargetSelect = document.getElementById('map-target-select');
-const staffMapCanvas = document.getElementById('staff-map-canvas');
-let staffMapInitDone = false;
+let addMapPicker = null;
 
 function showFeedback(type, msg) {
   feedbackEl.className = `banner ${type === 'success' ? 'banner-success' : 'banner-error'}`;
@@ -236,17 +235,45 @@ function renderWaterPoints(points) {
     w2In.placeholder = 'Walk back (min)';
     if (pt.walk_back_min !== null) w2In.value = pt.walk_back_min;
 
+    const editMapWrap = createEl('div', '');
+    const editMapPicker = createMapPicker({
+      container: editMapWrap,
+      initialLat: pt.lat,
+      initialLng: pt.lng,
+      initialAccuracy: pt.accuracy_m,
+      initialSource: pt.position_source,
+      initialSetAt: pt.position_set_at,
+      otherPoints: points.filter((p) => p.id !== pt.id && p.lat !== null && p.lng !== null),
+      onClearSaved: async () => {
+        if (pt.lat !== null && pt.lng !== null) {
+          await handleAction(`/api/staff/water-points/${pt.id}/location`, 'DELETE', null, `Cleared location for ${pt.name}.`);
+        }
+      },
+    });
+
     const saveEditBtn = createEl('button', 'btn btn-primary', 'Save details');
     saveEditBtn.type = 'submit';
 
-    [nameIn, bldIn, flrIn, lndIn, descIn, accWrap, w1In, cIn, w2In, saveEditBtn].forEach((el) => {
+    [nameIn, bldIn, flrIn, lndIn, descIn, accWrap, w1In, cIn, w2In, editMapWrap, saveEditBtn].forEach((el) => {
       el.style.marginBottom = '8px';
       editBox.appendChild(el);
     });
 
-    editBtn.addEventListener('click', () => editBox.classList.toggle('hidden'));
+    editBtn.addEventListener('click', () => {
+      const hidden = editBox.classList.toggle('hidden');
+      if (!hidden) {
+        setTimeout(() => editMapPicker.invalidateSize(), 50);
+      }
+    });
     editBox.addEventListener('submit', (e) => {
       e.preventDefault();
+      let loc = { lat: null, lng: null, accuracy_m: null, position_source: null };
+      try {
+        loc = editMapPicker.getValue();
+      } catch (err) {
+        showFeedback('error', err.message);
+        return;
+      }
       handleAction(
         `/api/staff/water-points/${pt.id}`,
         'PUT',
@@ -260,6 +287,7 @@ function renderWaterPoints(points) {
           walk_to_min: parseOptionalNumber(w1In.value),
           collect_min: parseOptionalNumber(cIn.value),
           walk_back_min: parseOptionalNumber(w2In.value),
+          ...loc,
         },
         `Updated details for ${nameIn.value}.`
       );
@@ -353,7 +381,12 @@ async function loadStaffData() {
     renderPendingReports(pending);
     renderWaterPoints(points);
     renderHistory(history);
-    initStaffMap(points);
+    if (!addMapPicker && addMapPickerEl) {
+      addMapPicker = createMapPicker({
+        container: addMapPickerEl,
+        otherPoints: points.filter((p) => p.lat !== null && p.lng !== null),
+      });
+    }
   } catch (err) {
     if (err.isNetwork) {
       setOfflineBanner(true);
@@ -408,6 +441,15 @@ logoutBtn.addEventListener('click', () => {
 
 addForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  let loc = { lat: null, lng: null, accuracy_m: null, position_source: null };
+  if (addMapPicker) {
+    try {
+      loc = addMapPicker.getValue();
+    } catch (err) {
+      showFeedback('error', err.message);
+      return;
+    }
+  }
   const payload = {
     name: document.getElementById('add-name').value.trim(),
     building: document.getElementById('add-building').value.trim(),
@@ -418,10 +460,12 @@ addForm.addEventListener('submit', async (e) => {
     walk_to_min: parseOptionalNumber(document.getElementById('add-w1').value),
     collect_min: parseOptionalNumber(document.getElementById('add-c').value),
     walk_back_min: parseOptionalNumber(document.getElementById('add-w2').value),
+    ...loc,
     location_verified: addVerifiedCheckbox.checked,
   };
   await handleAction('/api/staff/water-points', 'POST', payload, 'Added verified water point.');
   addForm.reset();
+  if (addMapPicker) addMapPicker.reset();
   addPointBtn.disabled = true;
 });
 
@@ -454,55 +498,6 @@ downloadCsvBtn.addEventListener('click', async () => {
 if (getStaffToken()) {
   loadStaffData();
 } else {
+  feedbackEl.classList.add('hidden');
   showLoginView();
-}
-
-async function initStaffMap(points) {
-  if (!staffMapSection || !mapTargetSelect) return;
-  const prev = mapTargetSelect.value;
-  mapTargetSelect.replaceChildren();
-  const centerOpt = createEl('option', '', 'Campus view centre');
-  centerOpt.value = '__center__';
-  mapTargetSelect.appendChild(centerOpt);
-  for (const pt of points) {
-    if (pt.is_primary || pt.location_verified) {
-      const opt = createEl('option', '', pt.name);
-      opt.value = pt.id;
-      mapTargetSelect.appendChild(opt);
-    }
-  }
-  if (prev) mapTargetSelect.value = prev;
-
-  if (staffMapInitDone) return;
-  try {
-    const cfg = await apiRequest('/api/map-config');
-    if (!cfg.enabled || !cfg.api_key) return;
-    staffMapSection.classList.remove('hidden');
-    staffMapInitDone = true;
-
-    const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(cfg.api_key)}`;
-    script.async = true;
-    script.onload = () => {
-      const startCenter = cfg.campus_center || { lat: 0, lng: 0 };
-      const map = new window.google.maps.Map(staffMapCanvas, {
-        center: startCenter,
-        zoom: cfg.campus_center ? 17 : 2,
-        mapTypeId: 'satellite',
-      });
-      map.addListener('click', async (ev) => {
-        const lat = ev.latLng.lat();
-        const lng = ev.latLng.lng();
-        const target = mapTargetSelect.value;
-        if (target === '__center__') {
-          await handleAction('/api/staff/campus-center', 'PUT', { lat, lng }, 'Updated campus view centre.');
-        } else {
-          await handleAction(`/api/staff/water-points/${target}/location`, 'PATCH', { lat, lng }, 'Updated outdoor location.');
-        }
-      });
-    };
-    document.head.appendChild(script);
-  } catch {
-    // Keep staff page working if map config fails
-  }
 }

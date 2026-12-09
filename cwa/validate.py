@@ -4,6 +4,7 @@ import time
 
 ALLOWED_STATUSES = ("available", "empty", "not_verified")
 ALLOWED_BUCKET_OVERRIDES = ("present", "empty", "unknown")
+ALLOWED_POSITION_SOURCES = ("gps", "map_click", "typed")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -118,6 +119,10 @@ def validate_water_point(body, require_verification=True):
         "walk_to_min",
         "collect_min",
         "walk_back_min",
+        "lat",
+        "lng",
+        "accuracy_m",
+        "position_source",
     }
     if require_verification:
         allowed.add("location_verified")
@@ -168,6 +173,57 @@ def validate_water_point(body, require_verification=True):
     if err3:
         return None, err3
 
+    raw_lat = body.get("lat")
+    raw_lng = body.get("lng")
+    if (raw_lat is None) != (raw_lng is None):
+        return None, "Both lat and lng must be provided together."
+
+    lat = None
+    lng = None
+    accuracy_m = None
+    position_source = None
+
+    if raw_lat is not None and raw_lng is not None:
+        if (
+            isinstance(raw_lat, bool)
+            or not isinstance(raw_lat, (int, float))
+            or not math.isfinite(raw_lat)
+            or raw_lat < -90
+            or raw_lat > 90
+        ):
+            return None, "lat must be a number between -90 and 90."
+        if (
+            isinstance(raw_lng, bool)
+            or not isinstance(raw_lng, (int, float))
+            or not math.isfinite(raw_lng)
+            or raw_lng < -180
+            or raw_lng > 180
+        ):
+            return None, "lng must be a number between -180 and 180."
+        lat = round(float(raw_lat), 6)
+        lng = round(float(raw_lng), 6)
+
+        raw_acc = body.get("accuracy_m")
+        if raw_acc is not None and raw_acc != "":
+            if (
+                isinstance(raw_acc, bool)
+                or not isinstance(raw_acc, (int, float))
+                or not math.isfinite(raw_acc)
+                or raw_acc < 0
+                or raw_acc > 5000
+            ):
+                return None, "accuracy_m must be between 0 and 5000."
+            accuracy_m = round(float(raw_acc), 2)
+
+        raw_src = body.get("position_source")
+        if raw_src is not None:
+            cleaned_src = clean_str(raw_src)
+            if cleaned_src not in ALLOWED_POSITION_SOURCES:
+                return None, f"position_source must be one of: {', '.join(ALLOWED_POSITION_SOURCES)}."
+            position_source = cleaned_src
+        else:
+            position_source = "typed"
+
     return {
         "name": name,
         "building": building,
@@ -178,6 +234,10 @@ def validate_water_point(body, require_verification=True):
         "walk_to_min": w1,
         "collect_min": c,
         "walk_back_min": w2,
+        "lat": lat,
+        "lng": lng,
+        "accuracy_m": accuracy_m,
+        "position_source": position_source,
         "location_verified": 1 if require_verification else None,
     }, None
 

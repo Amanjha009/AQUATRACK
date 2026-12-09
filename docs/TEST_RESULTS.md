@@ -18,4 +18,6 @@
 | BreakCheck: `test_tie_goes_to_first_listed` | Tie picks first listed candidate | PASS | `tests/test_breakcheck.py` |
 | API Tests 1–10 | Fresh DB `wp-301`, report `201`, pending lists, confirm `empty`, add verified alt (`400` without tick), `FITS`/`EXCEEDS`, refill `available`, bad input `400`/`404`/`401`, restart persistence | PASS | `tests/test_api.py` |
 | Live HTTP + Extra Checks | All HTML/CSS/JS assets `200`, `/about.html` verbatim Draft 4 check, XSS note stored & rendered via `textContent`, 6th report `429`, `seed_demo.py` & `reset_db.py` | PASS | Live Flask server check (`3009`) |
-| Browser Screenshots | 390px / 1280px visual capture | NOT RUN | No Chrome/Chromium/Playwright binary available in environment |
+| Part 5.0 Staff Sessions | Token stored hashed in `staff_sessions`, survives restart, expired returns `401` | PASS | `tests/test_api.py` (`test_5_0_staff_session_persists_across_restart_and_expired_rejected`) |
+| Part 5.2 Location API | `lat`/`lng` validation, 6-decimal rounding, unverified hidden, `DELETE .../location`, `location_history` | PASS | `tests/test_api.py` (`test_5_2_location_validation_visibility_clear_and_history`) |
+| Browser Screenshots | 390px / 1280px visual capture & Leaflet GPS browser tests | NOT RUN | No Chrome/Chromium/Playwright binary available in environment |

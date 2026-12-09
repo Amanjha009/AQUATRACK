@@ -1,119 +1,123 @@
 import { apiRequest } from './api.js';
-import { createEl, setOfflineBanner, setupMobileNav } from './ui.js';
+import { connectLiveUpdates } from './live.js';
+import {
+  createEl,
+  createStatusBadge,
+  formatKolkataDate,
+  formatTimestampLabel,
+  setOfflineBanner,
+  setupAutoRefresh,
+  setupMobileNav,
+} from './ui.js';
 
 setupMobileNav();
 
-const statusCard = document.getElementById('map-status-card');
-const mapCard = document.getElementById('map-container-card');
-const modeNote = document.getElementById('map-mode-note');
-const canvas = document.getElementById('google-map-canvas');
+const emptyState = document.getElementById('map-empty-state');
+const mapCard = document.getElementById('public-map-card');
+const mapCanvas = document.getElementById('public-map-canvas');
+const tileBanner = document.getElementById('tile-error-banner');
 
-const PIN_COLORS = {
-  available: '#1E8E5A',
-  empty: '#C0392B',
-  reported_pending: '#B7791F',
-  not_verified: '#52667A',
+const STATUS_STYLE = {
+  available: { color: '#1E8E5A', glyph: '✓' },
+  empty: { color: '#C0392B', glyph: '✕' },
+  reported_pending: { color: '#B7791F', glyph: '◷' },
+  not_verified: { color: '#52667A', glyph: '?' },
 };
 
-function showMessage(text, linkHref, linkText) {
-  statusCard.replaceChildren();
-  statusCard.appendChild(createEl('p', '', text));
-  const link = createEl('a', 'btn btn-secondary', linkText);
-  link.href = linkHref;
-  statusCard.appendChild(link);
-  statusCard.classList.remove('hidden');
-  mapCard.classList.add('hidden');
-}
+let map = null;
+let markerLayer = null;
 
-function loadGoogleMapsScript(apiKey) {
-  return new Promise((resolve, reject) => {
-    window.gm_authFailure = () => reject(new Error('Google Maps authentication failed.'));
-    const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}`;
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Google Maps script failed to load.'));
-    document.head.appendChild(script);
+function createMarkerIcon(pt) {
+  const st = STATUS_STYLE[pt.display_status] || STATUS_STYLE.not_verified;
+  const ring = pt.is_primary ? '#F5A623' : '#FFFFFF';
+  const ringWidth = pt.is_primary ? 3.5 : 2;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+    <circle cx="16" cy="16" r="13" fill="${st.color}" stroke="${ring}" stroke-width="${ringWidth}"/>
+    <text x="16" y="21" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFFFF" font-family="sans-serif">${st.glyph}</text>
+  </svg>`;
+  return window.L.divIcon({
+    html: svg,
+    className: 'cwa-map-marker',
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
   });
 }
 
-async function initMap() {
+function buildPopupElement(pt) {
+  const box = createEl('div', '');
+  box.appendChild(createEl('strong', '', `${pt.name}${pt.is_demo ? ' (DEMO)' : ''}`));
+  box.appendChild(createEl('div', 'small muted', `${pt.building} · ${pt.floor} · ${pt.landmark}`));
+  const badgeWrap = createEl('div', '');
+  badgeWrap.style.margin = '6px 0';
+  badgeWrap.appendChild(createStatusBadge(pt));
+  box.appendChild(badgeWrap);
+  box.appendChild(createEl('div', 'small muted', formatTimestampLabel(pt.status_updated_at)));
+  if (pt.position_set_at && pt.position_source) {
+    box.appendChild(
+      createEl(
+        'div',
+        'small muted',
+        `Position set ${formatKolkataDate(pt.position_set_at)} via ${pt.position_source}`
+      )
+    );
+  }
+  if (pt.accuracy_m !== null && pt.accuracy_m !== undefined) {
+    box.appendChild(
+      createEl('div', 'small muted', `Position accuracy about ${Math.round(pt.accuracy_m)} m`)
+    );
+  }
+  return box;
+}
+
+function ensureMapInitialized(locatedPoints) {
+  if (map || typeof window.L === 'undefined') return;
+  map = window.L.map(mapCanvas);
+  const tiles = window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+  });
+  tiles.on('tileerror', () => {
+    tileBanner.classList.remove('hidden');
+  });
+  tiles.addTo(map);
+  markerLayer = window.L.layerGroup().addTo(map);
+
+  const bounds = window.L.latLngBounds(locatedPoints.map((p) => [p.lat, p.lng]));
+  map.fitBounds(bounds, { padding: [40, 40], maxZoom: 18 });
+}
+
+async function loadPublicMap() {
   try {
-    const [config, points] = await Promise.all([
-      apiRequest('/api/map-config'),
-      apiRequest('/api/water-points'),
-    ]);
+    const points = await apiRequest('/api/water-points');
     setOfflineBanner(false);
 
-    if (!config.enabled || !config.api_key) {
-      showMessage('Map view is switched off', '/', 'Back to Home');
+    const located = points.filter((p) => p.lat !== null && p.lng !== null);
+    if (located.length === 0) {
+      mapCard.classList.add('hidden');
+      emptyState.classList.remove('hidden');
       return;
     }
 
-    const mappedPoints = points.filter(
-      (p) => (p.is_primary || p.location_verified) && p.lat !== null && p.lng !== null
-    );
-    const center =
-      config.campus_center ||
-      (mappedPoints.length > 0 ? { lat: mappedPoints[0].lat, lng: mappedPoints[0].lng } : null);
-
-    if (!center) {
-      showMessage(
-        'Campus view centre is not set yet. Staff can place points on the Staff page.',
-        '/staff.html',
-        'Go to Staff'
-      );
-      return;
-    }
-
-    await loadGoogleMapsScript(config.api_key);
-    statusCard.classList.add('hidden');
+    emptyState.classList.add('hidden');
     mapCard.classList.remove('hidden');
+    ensureMapInitialized(located);
 
-    const map = new window.google.maps.Map(canvas, {
-      center,
-      zoom: 18,
-      mapTypeId: 'satellite',
-      tilt: 45,
-      heading: 0,
-      rotateControl: true,
-      tiltControl: true,
-    });
-
-    const currentTilt = typeof map.getTilt === 'function' ? map.getTilt() : 0;
-    modeNote.textContent =
-      currentTilt > 0
-        ? 'Satellite view with 3D tilt/rotate enabled where supported.'
-        : '2D satellite view (3D tilt not available at this zoom/location).';
-
-    for (const pt of mappedPoints) {
-      const color = PIN_COLORS[pt.display_status] || PIN_COLORS.not_verified;
-      const marker = new window.google.maps.Marker({
-        position: { lat: pt.lat, lng: pt.lng },
-        map,
-        title: `${pt.name} — ${pt.display_label}`,
-        icon: {
-          path: window.google.maps.SymbolPath.CIRCLE,
-          scale: 9,
-          fillColor: color,
-          fillOpacity: 1,
-          strokeColor: '#FFFFFF',
-          strokeWeight: 2,
-        },
-      });
-      const info = new window.google.maps.InfoWindow();
-      const box = createEl('div', '');
-      box.appendChild(createEl('strong', '', `${pt.name}${pt.is_demo ? ' (DEMO)' : ''}`));
-      box.appendChild(createEl('div', '', `Status: ${pt.display_label}`));
-      box.appendChild(createEl('div', '', `${pt.building} · ${pt.floor}`));
-      info.setContent(box);
-      marker.addListener('click', () => info.open(map, marker));
+    if (markerLayer) {
+      markerLayer.clearLayers();
+      for (const pt of located) {
+        const marker = window.L.marker([pt.lat, pt.lng], {
+          icon: createMarkerIcon(pt),
+          title: `${pt.name} — ${pt.display_label}`,
+        });
+        marker.bindPopup(buildPopupElement(pt));
+        marker.addTo(markerLayer);
+      }
     }
   } catch (err) {
     if (err.isNetwork) setOfflineBanner(true);
-    showMessage('Map could not be loaded', '/', 'View schematic route timeline on Home');
   }
 }
 
-initMap();
+loadPublicMap();
+setupAutoRefresh(loadPublicMap, 30000);
+connectLiveUpdates(loadPublicMap);

@@ -45,12 +45,27 @@ def init_db(db_path):
                     times_measured_at TEXT NULL,
                     lat REAL NULL,
                     lng REAL NULL,
+                    accuracy_m REAL NULL,
+                    position_source TEXT NULL,
+                    position_set_at TEXT NULL,
                     created_at TEXT NOT NULL
                 );
 
-                CREATE TABLE IF NOT EXISTS settings (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL
+                CREATE TABLE IF NOT EXISTS staff_sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS location_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    water_point_id TEXT NOT NULL REFERENCES water_points(id),
+                    old_lat REAL NULL,
+                    old_lng REAL NULL,
+                    new_lat REAL NULL,
+                    new_lng REAL NULL,
+                    source TEXT NULL,
+                    changed_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS reports (
@@ -82,6 +97,12 @@ def init_db(db_path):
                 conn.execute("ALTER TABLE water_points ADD COLUMN lat REAL NULL")
             if "lng" not in cols:
                 conn.execute("ALTER TABLE water_points ADD COLUMN lng REAL NULL")
+            if "accuracy_m" not in cols:
+                conn.execute("ALTER TABLE water_points ADD COLUMN accuracy_m REAL NULL")
+            if "position_source" not in cols:
+                conn.execute("ALTER TABLE water_points ADD COLUMN position_source TEXT NULL")
+            if "position_set_at" not in cols:
+                conn.execute("ALTER TABLE water_points ADD COLUMN position_set_at TEXT NULL")
             _seed_primary_if_empty(conn)
     finally:
         conn.close()
@@ -158,6 +179,13 @@ def _format_point(conn, row):
     ).fetchone()
     last_refilled_at = refill_row["changed_at"] if refill_row else None
 
+    show_position = (
+        bool(pt["is_active"])
+        and bool(pt["location_verified"])
+        and pt.get("lat") is not None
+        and pt.get("lng") is not None
+    )
+
     return {
         "id": pt["id"],
         "name": pt["name"],
@@ -181,8 +209,11 @@ def _format_point(conn, row):
         "trip_minutes": trip_minutes,
         "times_measured_at": pt["times_measured_at"],
         "last_refilled_at": last_refilled_at,
-        "lat": pt.get("lat"),
-        "lng": pt.get("lng"),
+        "lat": pt.get("lat") if show_position else None,
+        "lng": pt.get("lng") if show_position else None,
+        "accuracy_m": pt.get("accuracy_m") if show_position else None,
+        "position_source": pt.get("position_source") if show_position else None,
+        "position_set_at": pt.get("position_set_at") if show_position else None,
     }
 
 
@@ -407,6 +438,9 @@ def create_water_point(db_path, payload, is_demo=0):
         )
         measured_at = ts if all_measured else None
 
+        has_pos = payload.get("lat") is not None and payload.get("lng") is not None
+        pos_at = ts if has_pos else None
+
         with conn:
             conn.execute(
                 """
@@ -414,8 +448,9 @@ def create_water_point(db_path, payload, is_demo=0):
                     id, name, building, floor, landmark, description,
                     status, status_updated_at, is_primary, is_active,
                     location_verified, is_demo, accessible,
-                    walk_to_min, collect_min, walk_back_min, times_measured_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'not_verified', NULL, 0, 1, 1, ?, ?, ?, ?, ?, ?, ?)
+                    walk_to_min, collect_min, walk_back_min, times_measured_at,
+                    lat, lng, accuracy_m, position_source, position_set_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'not_verified', NULL, 0, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     wp_id,
@@ -430,9 +465,19 @@ def create_water_point(db_path, payload, is_demo=0):
                     payload["collect_min"],
                     payload["walk_back_min"],
                     measured_at,
+                    payload.get("lat"),
+                    payload.get("lng"),
+                    payload.get("accuracy_m"),
+                    payload.get("position_source"),
+                    pos_at,
                     ts,
                 ),
             )
+            if has_pos:
+                conn.execute(
+                    "INSERT INTO location_history (water_point_id, old_lat, old_lng, new_lat, new_lng, source, changed_at) VALUES (?, NULL, NULL, ?, ?, ?, ?)",
+                    (wp_id, payload["lat"], payload["lng"], payload.get("position_source"), ts),
+                )
 
         row = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
         return _format_point(conn, row)
@@ -456,13 +501,22 @@ def update_water_point(db_path, wp_id, payload):
         )
         measured_at = now_iso() if all_measured else None
 
+        ts = now_iso()
+        has_pos = payload.get("lat") is not None and payload.get("lng") is not None
+        new_lat = payload.get("lat") if has_pos else point["lat"]
+        new_lng = payload.get("lng") if has_pos else point["lng"]
+        new_acc = payload.get("accuracy_m") if has_pos else point["accuracy_m"]
+        new_src = payload.get("position_source") if has_pos else point["position_source"]
+        new_pos_at = ts if has_pos else point["position_set_at"]
+
         with conn:
             conn.execute(
                 """
                 UPDATE water_points
                 SET name = ?, building = ?, floor = ?, landmark = ?, description = ?,
                     accessible = ?, walk_to_min = ?, collect_min = ?, walk_back_min = ?,
-                    times_measured_at = ?
+                    times_measured_at = ?, lat = ?, lng = ?, accuracy_m = ?,
+                    position_source = ?, position_set_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -476,9 +530,19 @@ def update_water_point(db_path, wp_id, payload):
                     payload["collect_min"],
                     payload["walk_back_min"],
                     measured_at,
+                    new_lat,
+                    new_lng,
+                    new_acc,
+                    new_src,
+                    new_pos_at,
                     wp_id,
                 ),
             )
+            if has_pos and (new_lat != point["lat"] or new_lng != point["lng"]):
+                conn.execute(
+                    "INSERT INTO location_history (water_point_id, old_lat, old_lng, new_lat, new_lng, source, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (wp_id, point["lat"], point["lng"], new_lat, new_lng, new_src, ts),
+                )
 
         updated = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
         return _format_point(conn, updated), None
@@ -533,7 +597,7 @@ def list_history(db_path, water_point_id=None):
         conn.close()
 
 
-def set_point_location(db_path, wp_id, lat, lng):
+def clear_water_point_location(db_path, wp_id):
     conn = get_connection(db_path)
     try:
         point = conn.execute(
@@ -541,45 +605,49 @@ def set_point_location(db_path, wp_id, lat, lng):
         ).fetchone()
         if not point:
             return None, "not_found"
+        ts = now_iso()
         with conn:
             conn.execute(
-                "UPDATE water_points SET lat = ?, lng = ? WHERE id = ?",
-                (lat, lng, wp_id),
+                "UPDATE water_points SET lat = NULL, lng = NULL, accuracy_m = NULL, position_source = NULL, position_set_at = NULL WHERE id = ?",
+                (wp_id,),
             )
+            if point["lat"] is not None or point["lng"] is not None:
+                conn.execute(
+                    "INSERT INTO location_history (water_point_id, old_lat, old_lng, new_lat, new_lng, source, changed_at) VALUES (?, ?, ?, NULL, NULL, 'cleared', ?)",
+                    (wp_id, point["lat"], point["lng"], ts),
+                )
         updated = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
         return _format_point(conn, updated), None
     finally:
         conn.close()
 
 
-def get_campus_center(db_path):
+def create_staff_session(db_path, token_hash, created_at, expires_at):
     conn = get_connection(db_path)
     try:
-        lat_row = conn.execute(
-            "SELECT value FROM settings WHERE key = 'campus_center_lat'"
-        ).fetchone()
-        lng_row = conn.execute(
-            "SELECT value FROM settings WHERE key = 'campus_center_lng'"
-        ).fetchone()
-        if lat_row and lng_row:
-            return {"lat": float(lat_row["value"]), "lng": float(lng_row["value"])}
-        return None
+        with conn:
+            conn.execute("DELETE FROM staff_sessions WHERE expires_at <= ?", (created_at,))
+            conn.execute(
+                "INSERT INTO staff_sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)",
+                (token_hash, created_at, expires_at),
+            )
     finally:
         conn.close()
 
 
-def set_campus_center(db_path, lat, lng):
+def is_staff_session_valid(db_path, token_hash, now_str):
     conn = get_connection(db_path)
     try:
-        with conn:
-            conn.execute(
-                "INSERT INTO settings (key, value) VALUES ('campus_center_lat', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (str(lat),),
-            )
-            conn.execute(
-                "INSERT INTO settings (key, value) VALUES ('campus_center_lng', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (str(lng),),
-            )
-        return {"lat": float(lat), "lng": float(lng)}
+        row = conn.execute(
+            "SELECT expires_at FROM staff_sessions WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if not row:
+            return False
+        if row["expires_at"] <= now_str:
+            with conn:
+                conn.execute("DELETE FROM staff_sessions WHERE token_hash = ?", (token_hash,))
+            return False
+        return True
     finally:
         conn.close()
