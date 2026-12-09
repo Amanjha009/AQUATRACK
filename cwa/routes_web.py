@@ -32,10 +32,12 @@ from .db import (
     update_water_point,
 )
 from .live import publish_change
-from .validate import validate_report, validate_status_update, validate_water_point
+from .validate import RateLimiter, validate_report, validate_status_update, validate_water_point
 
 web_bp = Blueprint("web", __name__)
 IST = timezone(timedelta(hours=5, minutes=30))
+_web_report_limiter = RateLimiter(max_attempts=5, window_seconds=10 * 60)
+_web_login_limiter = RateLimiter(max_attempts=5, window_seconds=10 * 60)
 
 
 def format_ist(iso_str):
@@ -182,19 +184,24 @@ def report_page():
     error_msg = None
 
     if request.method == "POST":
-        selected_wp = request.form.get("water_point_id", "").strip()
-        note_val = request.form.get("note", "")
-        payload, err = validate_report({"water_point_id": selected_wp, "note": note_val})
-        if err:
-            error_msg = err
+        client_key = request.remote_addr or "local"
+        if _web_report_limiter.is_limited(client_key):
+            error_msg = "Too many reports submitted recently. Please wait a few minutes before reporting again."
         else:
-            rep, db_err = create_report(db_path, payload["water_point_id"], payload["note"])
-            if db_err == "not_found":
-                error_msg = "Water point not found."
+            selected_wp = request.form.get("water_point_id", "").strip()
+            note_val = request.form.get("note", "")
+            payload, err = validate_report({"water_point_id": selected_wp, "note": note_val})
+            if err:
+                error_msg = err
             else:
-                publish_change(payload["water_point_id"], rep["submitted_at"])
-                success_report = rep
-                note_val = ""
+                rep, db_err = create_report(db_path, payload["water_point_id"], payload["note"])
+                if db_err == "not_found":
+                    error_msg = "Water point not found."
+                else:
+                    _web_report_limiter.record(client_key)
+                    publish_change(payload["water_point_id"], rep["submitted_at"])
+                    success_report = rep
+                    note_val = ""
 
     pending = list_public_pending_reports(db_path)
     return render_template(
@@ -263,12 +270,18 @@ def staff_page():
         action = request.form.get("action", "")
 
         if action == "login":
-            pin = request.form.get("pin", "")
-            if not verify_pin(pin):
-                error_msg = "Incorrect PIN"
+            client_key = request.remote_addr or "local"
+            if _web_login_limiter.is_limited(client_key):
+                error_msg = "Too many attempts. Try again in a few minutes."
             else:
-                session["staff_token"] = issue_token(db_path)["token"]
-                return redirect(url_for("web.staff_page"))
+                pin = request.form.get("pin", "")
+                if not verify_pin(pin):
+                    _web_login_limiter.record(client_key)
+                    error_msg = "Incorrect PIN"
+                else:
+                    _web_login_limiter.reset(client_key)
+                    session["staff_token"] = issue_token(db_path)["token"]
+                    return redirect(url_for("web.staff_page"))
 
         elif action == "logout":
             session.pop("staff_token", None)
