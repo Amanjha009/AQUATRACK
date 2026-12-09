@@ -20,4 +20,5 @@
 | Live HTTP + Extra Checks | All HTML/CSS/JS assets `200`, `/about.html` verbatim Draft 4 check, XSS note stored & rendered via `textContent`, 6th report `429`, `seed_demo.py` & `reset_db.py` | PASS | Live Flask server check (`3009`) |
 | Part 5.0 Staff Sessions | Token stored hashed in `staff_sessions`, survives restart, expired returns `401` | PASS | `tests/test_api.py` (`test_5_0_staff_session_persists_across_restart_and_expired_rejected`) |
 | Part 5.2 Location API | `lat`/`lng` validation, 6-decimal rounding, unverified hidden, `DELETE .../location`, `location_history` | PASS | `tests/test_api.py` (`test_5_2_location_validation_visibility_clear_and_history`) |
+| Part 5.3–5.5 & 3D View Assets | Vendored Leaflet 1.9.4 (`leaflet.js`, `leaflet.css`, `images/`), `map.html`, `js/map.js`, `js/map_picker.js`, `js/view3d.js` all served `200 OK` | PASS | Live Flask HTTP check |
 | Browser Screenshots | 390px / 1280px visual capture & Leaflet GPS browser tests | NOT RUN | No Chrome/Chromium/Playwright binary available in environment |

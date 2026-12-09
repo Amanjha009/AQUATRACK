@@ -1,5 +1,6 @@
 import { apiRequest } from './api.js';
 import { connectLiveUpdates } from './live.js';
+import { createCampus3DView } from './view3d.js';
 import {
   createEl,
   createStatusBadge,
@@ -16,6 +17,8 @@ const emptyState = document.getElementById('map-empty-state');
 const mapCard = document.getElementById('public-map-card');
 const mapCanvas = document.getElementById('public-map-canvas');
 const tileBanner = document.getElementById('tile-error-banner');
+const view3dCard = document.getElementById('campus-3d-card');
+const campus3D = view3dCard ? createCampus3DView(view3dCard) : null;
 
 const STATUS_STYLE = {
   available: { color: '#1E8E5A', glyph: '✓' },
@@ -84,12 +87,17 @@ function ensureMapInitialized(locatedPoints) {
 
   const bounds = window.L.latLngBounds(locatedPoints.map((p) => [p.lat, p.lng]));
   map.fitBounds(bounds, { padding: [40, 40], maxZoom: 18 });
+  setTimeout(() => map.invalidateSize(), 50);
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => map.invalidateSize()).observe(mapCanvas);
+  }
 }
 
 async function loadPublicMap() {
   try {
     const points = await apiRequest('/api/water-points');
     setOfflineBanner(false);
+    if (campus3D) campus3D.update(points);
 
     const located = points.filter((p) => p.lat !== null && p.lng !== null);
     if (located.length === 0) {

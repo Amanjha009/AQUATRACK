@@ -411,6 +411,19 @@ th { color: var(--teal-deep); font-weight: 700; }
   background: transparent;
   border: none;
 }
+.canvas-3d {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  margin-top: 12px;
+  cursor: grab;
+  touch-action: none;
+}
+.canvas-3d:active {
+  cursor: grabbing;
+}
 
 @media print {
   .site-header, .btn, .chips, .nav-toggle, form { display: none !important; }

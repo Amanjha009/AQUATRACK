@@ -175,6 +175,10 @@ def validate_water_point(body, require_verification=True):
 
     raw_lat = body.get("lat")
     raw_lng = body.get("lng")
+    if raw_lat == "":
+        raw_lat = None
+    if raw_lng == "":
+        raw_lng = None
     if (raw_lat is None) != (raw_lng is None):
         return None, "Both lat and lng must be provided together."
 

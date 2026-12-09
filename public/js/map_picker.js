@@ -194,6 +194,16 @@ export function createMapPicker({
     map.on('click', (e) => {
       placePin(e.latlng.lat, e.latlng.lng, 'map_click', null, false);
     });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        if (map) map.invalidateSize();
+      });
+      ro.observe(mapDiv);
+    }
+    window.addEventListener('resize', () => {
+      if (map) map.invalidateSize();
+    });
   }
 
   function validateTypedAndSync() {
