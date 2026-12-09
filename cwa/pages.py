@@ -1,7 +1,4 @@
-import csv
-import io
-
-from flask import Blueprint, Response, current_app, redirect, render_template, request, session
+from flask import Blueprint, current_app, flash, redirect, render_template, request, session
 
 from .auth import issue_token, is_valid_token, verify_pin
 from .breakcheck import break_check
@@ -282,43 +279,3 @@ def staff_add_water_point():
     created = create_water_point(db_path(), payload)
     publish_change(created["id"])
     return render_staff_dashboard(("success", f"Added verified water point {created['name']}."))
-
-
-@pages_bp.get("/staff/history.csv")
-def staff_history_csv_page():
-    redirect_response = require_staff_session()
-    if redirect_response:
-        return redirect_response
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(
-        [
-            "id",
-            "water_point_id",
-            "water_point_name",
-            "old_status",
-            "new_status",
-            "changed_at",
-            "source",
-            "note",
-        ]
-    )
-    for row in list_history(db_path()):
-        writer.writerow(
-            [
-                row["id"],
-                row["water_point_id"],
-                row["water_point_name"],
-                row["old_status"] or "",
-                row["new_status"],
-                row["changed_at"],
-                row["source"],
-                row["note"] or "",
-            ]
-        )
-    return Response(
-        output.getvalue(),
-        mimetype="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="campus-water-history.csv"'},
-    )

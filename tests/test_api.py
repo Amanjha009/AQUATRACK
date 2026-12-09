@@ -184,10 +184,6 @@ class TestCampusWaterApi(unittest.TestCase):
         self.assertIn(b"Staff Console", dashboard.data)
         self.assertIn(b"Python-only form report", dashboard.data)
 
-        history = self.client.get("/staff/history.csv")
-        self.assertEqual(history.status_code, 200)
-        self.assertIn(b"water_point_name", history.data)
-
         logout = self.client.post("/staff/logout")
         self.assertEqual(logout.status_code, 302)
 

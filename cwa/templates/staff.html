@@ -43,7 +43,7 @@
 <label><input type="checkbox" name="location_verified" required> I have physically visited and verified this location</label>
 <div style="margin-top:12px"><button type="submit" class="btn btn-primary">Add water point</button></div>
 </form></section>
-<section class="card"><div class="btn-row"><h2 style="margin-right:auto">Status history</h2><a class="btn btn-secondary" href="/staff/history.csv">Download CSV</a></div>
+<section class="card"><h2>Status history</h2>
 {% if history %}<div class="table-wrap"><table><thead><tr><th>Water point</th><th>Status change</th><th>Changed</th></tr></thead><tbody>{% for row in history %}<tr><td>{{ row.water_point_name }}</td><td>{{ row.old_status or "Not set" }} → {{ row.new_status }}</td><td>{{ row.changed_at }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">No status history.</p>{% endif %}
 </section>
 {% endif %}
