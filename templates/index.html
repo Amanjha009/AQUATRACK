@@ -95,15 +95,15 @@
         <h3>Estimated Route Timeline</h3>
         <p class="small muted">Schematic, not to scale. Times are measured by staff.</p>
         <svg viewBox="0 0 480 110" class="timeline-svg" role="img" aria-label="Schematic route from Classroom 301 to {{ best.name }} and back">
-          <line x1="60" y1="45" x2="240" y2="45" stroke="#1F7A8C" stroke-width="4" stroke-linecap="round"></line>
-          <line x1="240" y1="45" x2="420" y2="45" stroke="#123B4A" stroke-width="4" stroke-linecap="round"></line>
-          <circle cx="240" cy="45" r="15" fill="none" stroke="#F5A623" stroke-width="4"></circle>
-          <circle cx="60" cy="45" r="9" fill="#123B4A"></circle>
-          <circle cx="240" cy="45" r="9" fill="#1F7A8C"></circle>
-          <circle cx="420" cy="45" r="9" fill="#123B4A"></circle>
-          <text x="60" y="78" text-anchor="middle" font-size="12" font-weight="700" fill="#17323B">Classroom 301</text>
-          <text x="240" y="78" text-anchor="middle" font-size="12" font-weight="700" fill="#17323B">{{ best.name }}</text>
-          <text x="420" y="78" text-anchor="middle" font-size="12" font-weight="700" fill="#17323B">Classroom 301</text>
+          <line x1="60" y1="45" x2="240" y2="45" stroke="#0E7C5B" stroke-width="4" stroke-linecap="round"></line>
+          <line x1="240" y1="45" x2="420" y2="45" stroke="#0F233C" stroke-width="4" stroke-linecap="round"></line>
+          <circle cx="240" cy="45" r="15" fill="none" stroke="#C2410C" stroke-width="4"></circle>
+          <circle cx="60" cy="45" r="9" fill="#0F233C"></circle>
+          <circle cx="240" cy="45" r="9" fill="#0E7C5B"></circle>
+          <circle cx="420" cy="45" r="9" fill="#0F233C"></circle>
+          <text x="60" y="78" text-anchor="middle" font-size="12" font-weight="700" fill="#162436">Classroom 301</text>
+          <text x="240" y="78" text-anchor="middle" font-size="12" font-weight="700" fill="#162436">{{ best.name }}</text>
+          <text x="420" y="78" text-anchor="middle" font-size="12" font-weight="700" fill="#162436">Classroom 301</text>
         </svg>
         <div class="clock-track">
           <div class="clock-seg clock-seg-w1" style="width: {{ (best.walk_to_min / denom * 100)|round(1) }}%;">{{ best.walk_to_min }}m</div>
@@ -119,7 +119,7 @@
       </div>
     {% endif %}
 
-    <div class="card" style="margin-top: 16px; background: #F7FBFC;">
+    <div class="trace-card">
       <h3>Approach B Algorithm Trace</h3>
       <ol class="small" style="margin: 8px 0 0 18px; padding: 0; display: grid; gap: 6px;">
         <li><strong>Step 1 — Classroom 301 status (<code>B</code>):</strong> {{ bc_result.bucket_used }}</li>
