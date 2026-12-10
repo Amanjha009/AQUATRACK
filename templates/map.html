@@ -8,8 +8,8 @@
 </section>
 
 <section class="card">
-  <h2>3D Campus Schematic View (Python Server-Rendered SVG)</h2>
-  <p class="small muted">3D Schematic View (Approximate / Not to Scale — verify physical locations and stopwatch times on site)</p>
+  <h2>3D Schematic View (Approximate / Not to Scale)</h2>
+  <p class="small muted">Multi-floor schematic block view. Verify physical locations and stopwatch times on site.</p>
 
   <div class="chips" style="margin: 12px 0;">
     <a class="chip {% if floor_filter == 'all' %}active{% endif %}" href="/map.html?floor=all">All floors</a>
@@ -21,10 +21,10 @@
   </div>
 
   <div class="btn-row" style="margin-bottom: 12px;">
-    <span class="badge badge-available">Verified Available</span>
-    <span class="badge badge-empty">Empty</span>
-    <span class="badge badge-reported_pending">Reported Empty</span>
-    <span class="badge badge-not_verified">Not Verified</span>
+    <span class="badge badge-available">✓ Verified Available</span>
+    <span class="badge badge-empty">✕ Empty</span>
+    <span class="badge badge-reported_pending">! Reported Empty</span>
+    <span class="badge badge-not_verified">? Not Verified</span>
   </div>
 
   <svg viewBox="0 0 720 360" class="timeline-svg" role="img" aria-label="4-floor campus schematic showing water points">
@@ -48,12 +48,14 @@
     {% for pt in points %}
       {% set fl = parse_floor_index(pt.floor) %}
       {% set y = 70 + (3 - fl) * 70 - 12 %}
-      {% set x = 260 + (loop.index0 * 110) % 260 %}
+      {% set x = 290 + (loop.index0 * 140) % 240 %}
       {% set color = '#1E8E5A' if pt.display_status == 'available' else ('#C0392B' if pt.display_status == 'empty' else ('#B7791F' if pt.display_status == 'reported_pending' else '#52667A')) %}
-      <circle cx="{{ x }}" cy="{{ y }}" r="{% if pt.is_primary %}11{% else %}9{% endif %}"
+      {% set icon = '✓' if pt.display_status == 'available' else ('✕' if pt.display_status == 'empty' else ('!' if pt.display_status == 'reported_pending' else '?')) %}
+      <circle cx="{{ x }}" cy="{{ y }}" r="{% if pt.is_primary %}12{% else %}10{% endif %}"
               fill="{{ color }}" stroke="{% if pt.is_primary %}#F5A623{% else %}#FFFFFF{% endif %}" stroke-width="3"></circle>
-      <rect x="{{ x - 95 }}" y="{{ y - 34 }}" width="190" height="20" rx="5" fill="#FFFFFF" stroke="{{ color }}" stroke-width="1.5"></rect>
-      <text x="{{ x }}" y="{{ y - 20 }}" text-anchor="middle" font-size="11" font-weight="700" fill="#17323B">{{ pt.name }}</text>
+      <text x="{{ x }}" y="{{ y + 4 }}" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">{{ icon }}</text>
+      <rect x="{{ x - 115 }}" y="{{ y - 36 }}" width="230" height="22" rx="5" fill="#FFFFFF" stroke="{{ color }}" stroke-width="1.5"></rect>
+      <text x="{{ x }}" y="{{ y - 21 }}" text-anchor="middle" font-size="11" font-weight="700" fill="#17323B">{{ pt.name }}</text>
     {% endfor %}
   </svg>
 </section>

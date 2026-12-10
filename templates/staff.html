@@ -37,6 +37,21 @@
   </section>
 
   <section class="card">
+    <h2>Viva Presentation Demo Controls</h2>
+    <p class="small muted">Use these buttons during live demonstrations to test both "Fits / Exceeds" and "No verified alternative" in seconds.</p>
+    <div class="btn-row">
+      <form method="post" action="/staff.html">
+        <input type="hidden" name="action" value="load_demo">
+        <button type="submit" class="btn btn-primary">Load Demo Alternative (For Viva Demo)</button>
+      </form>
+      <form method="post" action="/staff.html">
+        <input type="hidden" name="action" value="reset_clean">
+        <button type="submit" class="btn btn-secondary">Reset to Clean State</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="card">
     <h2>Pending reports</h2>
     {% if not pending %}
       <p class="muted">No pending reports.</p>
@@ -184,7 +199,7 @@
         <label><input name="location_verified" type="checkbox" style="width:20px;height:20px;"> I have physically visited and verified this location</label>
       </div>
       <button type="submit" class="btn btn-primary">Add water point</button>
-      <p class="small muted">Tick 'I have physically visited and verified this location' to enable saving.</p>
+      <p class="small muted">Check 'I have physically visited and verified this location' to enable saving.</p>
     </form>
   </section>
 

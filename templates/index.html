@@ -119,21 +119,39 @@
       </div>
     {% endif %}
 
-    <details style="margin-top: 12px;">
-      <summary class="btn btn-secondary">Show how this was decided</summary>
-      <div style="margin-top: 10px;">
-        <p class="small muted">Rule: trip = walk there + collect + walk back</p>
-        {% if bc_result.trace %}
-          <ul class="small">
+    <div class="card" style="margin-top: 16px; background: #F7FBFC;">
+      <h3>Approach B Algorithm Trace</h3>
+      <ol class="small" style="margin: 8px 0 0 18px; padding: 0; display: grid; gap: 6px;">
+        <li><strong>Step 1 — Classroom 301 status (<code>B</code>):</strong> {{ bc_result.bucket_used }}</li>
+        <li><strong>Step 2 — Alternatives scanned:</strong>
+          {% if code in ['PRESENT', 'UNKNOWN'] %}
+            Skipped (stopped at Step 1).
+          {% else %}
+            {{ bc_result.candidates_checked }} checked, {{ bc_result.candidates_passed }} passed <code>available = yes</code> and <code>access = yes</code>.
+          {% endif %}
+        </li>
+        <li><strong>Step 3 — Shortest verified round trip (<code>T = W1 + C + W2</code> vs <code>R</code>):</strong>
+          {% if best %}
+            <code>T = {{ best.walk_to_min }} + {{ best.collect_min }} + {{ best.walk_back_min }} = {{ best.trip_minutes }} min</code> compared against <code>R = {{ r }} min</code> ({{ best.name }}).
+          {% elif code in ['PRESENT', 'UNKNOWN'] %}
+            Not needed (stopped at Step 1).
+          {% else %}
+            None qualified (<code>best = NONE</code>).
+          {% endif %}
+        </li>
+        <li><strong>Step 4 — Decision branch triggered:</strong> <strong>{{ bc_result.branch_label }}</strong></li>
+      </ol>
+      {% if bc_result.trace %}
+        <details style="margin-top: 10px;">
+          <summary class="btn btn-secondary">Candidate scan details</summary>
+          <ul class="small" style="margin-top: 8px;">
             {% for item in bc_result.trace %}
               <li>{{ item.name }} ({{ item.trip_minutes ~ ' min' if item.trip_minutes is not none else 'not measured' }}) — {{ item.reason }}</li>
             {% endfor %}
           </ul>
-        {% else %}
-          <p class="small muted">No verified alternative candidates to scan.</p>
-        {% endif %}
-      </div>
-    </details>
+        </details>
+      {% endif %}
+    </div>
   {% endif %}
 </section>
 

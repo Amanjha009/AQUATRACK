@@ -27,6 +27,7 @@ from .db import (
     list_public_pending_reports,
     list_staff_reports,
     mark_refilled,
+    reset_db,
     set_point_status,
     soft_delete_water_point,
     update_water_point,
@@ -122,9 +123,20 @@ def home():
                 if not pt["is_primary"] and pt["location_verified"]
             ]
             res = break_check(bucket_used, rem_num, candidates)
+            branch_labels = {
+                "PRESENT": "Bucket recorded Present",
+                "UNKNOWN": "Bucket status unknown",
+                "NO_VERIFIED_ALTERNATIVE": "No verified alternative",
+                "FITS": "Fits",
+                "EXCEEDS": "Exceeds",
+            }
             bc_result = {
                 "code": res["code"],
+                "bucket_used": bucket_used.capitalize(),
                 "remaining": rem_num,
+                "candidates_checked": len(candidates),
+                "candidates_passed": sum(1 for item in res["trace"] if item["accepted"]),
+                "branch_label": branch_labels.get(res["code"], res["code"]),
                 "best": res["best"],
                 "trace": res["trace"],
             }
@@ -405,6 +417,42 @@ def staff_page():
             else:
                 publish_change(wp_id)
                 success_msg = "Water point deactivated."
+
+        elif action == "load_demo":
+            existing_demo = any(
+                p["is_demo"] for p in list_active_water_points(db_path)
+            )
+            if not existing_demo:
+                demo_pt = create_water_point(
+                    db_path,
+                    {
+                        "name": "[DEMO] 2nd Floor Cooler",
+                        "building": "FET Main Block",
+                        "floor": "2",
+                        "landmark": "Near Lab 204",
+                        "description": "Temporary sample alternative for Viva demonstration.",
+                        "status": "available",
+                        "accessible": True,
+                        "walk_to_min": 3.0,
+                        "collect_min": 1.0,
+                        "walk_back_min": 3.0,
+                        "location_verified": True,
+                        "lat": None,
+                        "lng": None,
+                        "position_source": None,
+                    },
+                    is_demo=1,
+                )
+                set_point_status(db_path, demo_pt["id"], "available", "Viva demo alternative")
+                publish_change(demo_pt["id"])
+            set_point_status(db_path, "wp-301", "empty", "Viva demo: Classroom 301 set Empty")
+            publish_change("wp-301")
+            success_msg = "Loaded [DEMO] 2nd Floor Cooler (7 min round trip) and set Classroom 301 to Empty."
+
+        elif action == "reset_clean":
+            reset_db(db_path)
+            publish_change("wp-301")
+            success_msg = "Reset database to clean state (only Classroom 301 as Not Verified)."
 
     logged_in = _staff_authenticated()
     pending = list_staff_reports(db_path, "pending") if logged_in else []
