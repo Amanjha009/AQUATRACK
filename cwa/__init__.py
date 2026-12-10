@@ -33,7 +33,10 @@ def create_app(test_config=None):
     load_env_file(os.path.join(base_dir, ".env"))
 
     public_dir = os.path.join(base_dir, "public")
-    default_db = os.path.join(base_dir, "data", "campus-water.db")
+    if os.environ.get("VERCEL"):
+        default_db = os.path.join("/tmp", "campus-water.db")
+    else:
+        default_db = os.path.join(base_dir, "data", "campus-water.db")
 
     app = Flask(
         __name__,
