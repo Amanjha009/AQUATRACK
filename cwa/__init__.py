@@ -21,14 +21,16 @@ _WEAK_SECRETS = frozenset({"demo1234", "secret", "changeme", "dev", "password", 
 
 
 def _resolve_secret_key(app_env, test_config):
+    key = ""
     if test_config and test_config.get("SECRET_KEY"):
-        return test_config["SECRET_KEY"]
-    key = (
-        os.environ.get("SECRET_KEY")
-        or os.environ.get("FLASK_SECRET_KEY")
-        or os.environ.get("CWA_SECRET_KEY")
-        or ""
-    ).strip()
+        key = str(test_config["SECRET_KEY"]).strip()
+    else:
+        key = (
+            os.environ.get("SECRET_KEY")
+            or os.environ.get("FLASK_SECRET_KEY")
+            or os.environ.get("CWA_SECRET_KEY")
+            or ""
+        ).strip()
 
     if app_env == "production":
         if len(key.encode("utf-8")) < 32 or key.lower() in _WEAK_SECRETS:
