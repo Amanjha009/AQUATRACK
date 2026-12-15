@@ -273,6 +273,72 @@ class TestSecurityAndComplaints(unittest.TestCase):
             content_type="multipart/form-data",
         )
         self.assertEqual(far_res.status_code, 400)
+        self.assertNotIn(b'{"error"', far_res.data)
+
+        # .exe renamed to .jpg rejected with friendly HTML message
+        exe_res = c.post(
+            "/complaints/new",
+            data={
+                "csrf_token": tok,
+                "station_id": "wp-s1",
+                "category": "empty",
+                "description": "Fake exe upload test",
+                "lat": "12.642098",
+                "lng": "77.440801",
+                "photos": (io.BytesIO(b"MZ\x90\x00\x03\x00\x00\x00fake_pe"), "malware.jpg"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(exe_res.status_code, 400)
+        self.assertIn(b"Only JPEG, PNG, and WebP", exe_res.data)
+        self.assertNotIn(b'{"error"', exe_res.data)
+
+        # 4 MB JPEG succeeds (proves upload limit > 10 KB runs before CSRFProtect)
+        img_4mb = Image.new("RGB", (2400, 1800), color=(36, 87, 197))
+        # Add noise so JPEG size is ~4 MB (under 5 MB)
+        import random
+        rng = random.Random(42)
+        px = img_4mb.load()
+        for y in range(0, 1800, 2):
+            for x in range(0, 2400, 2):
+                px[x, y] = (rng.randint(0, 255), rng.randint(0, 255), rng.randint(0, 255))
+        buf_4mb = io.BytesIO()
+        img_4mb.save(buf_4mb, format="JPEG", quality=90)
+        raw_4mb = buf_4mb.getvalue()
+        self.assertGreater(len(raw_4mb), 500 * 1024)
+        self.assertLess(len(raw_4mb), 5 * 1024 * 1024)
+        ok_4mb = c.post(
+            "/complaints/new",
+            data={
+                "csrf_token": tok,
+                "station_id": "wp-s1",
+                "category": "empty",
+                "description": "Large phone photo upload test",
+                "lat": "12.642098",
+                "lng": "77.440801",
+                "photos": (io.BytesIO(raw_4mb), "phone.jpg"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(ok_4mb.status_code, 302)
+
+        # 20 MB upload rejected with friendly HTML 413 (not raw JSON)
+        too_big = c.post(
+            "/complaints/new",
+            data={
+                "csrf_token": tok,
+                "station_id": "wp-s1",
+                "category": "empty",
+                "description": "20 MB upload test",
+                "lat": "12.642098",
+                "lng": "77.440801",
+                "photos": (io.BytesIO(b"\xff\xd8\xff" + b"0" * (20 * 1024 * 1024)), "huge.jpg"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(too_big.status_code, 413)
+        self.assertNotIn(b'{"error"', too_big.data)
+        self.assertIn(b"Upload is too large", too_big.data)
 
         # Wrong file type (text masquerading as .jpg) rejected
         bad_type = c.post(

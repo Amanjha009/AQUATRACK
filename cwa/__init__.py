@@ -107,10 +107,6 @@ def create_app(test_config=None):
             x_prefix=trusted_hops,
         )
 
-    csrf.init_app(app)
-    limiter.init_app(app)
-    init_db(app.config["DB_PATH"])
-
     @app.before_request
     def _set_upload_limit():
         if request.method == "POST" and (
@@ -118,6 +114,10 @@ def create_app(test_config=None):
             or (request.path.startswith("/complaints/") and request.path.endswith("/complete"))
         ):
             request.max_content_length = 16 * 1024 * 1024
+
+    csrf.init_app(app)
+    limiter.init_app(app)
+    init_db(app.config["DB_PATH"])
 
     @app.context_processor
     def inject_user():
@@ -167,11 +167,17 @@ def create_app(test_config=None):
 
     @app.errorhandler(RequestEntityTooLarge)
     def handle_too_large(_err):
-        return jsonify({"error": "Request body exceeds allowed size limit."}), 413
+        msg = "Upload is too large. Keep each photo under 5 MB (max 16 MB total)."
+        if request.path.startswith("/api/"):
+            return jsonify({"error": msg}), 413
+        return render_template("error.html", code=413, message=msg), 413
 
     @app.errorhandler(BadRequest)
     def handle_bad_request(_err):
-        return jsonify({"error": "Malformed JSON or bad request."}), 400
+        msg = "Malformed request or invalid form submission."
+        if request.path.startswith("/api/"):
+            return jsonify({"error": msg}), 400
+        return render_template("error.html", code=400, message=msg), 400
 
     @app.errorhandler(404)
     def handle_not_found(_err):
