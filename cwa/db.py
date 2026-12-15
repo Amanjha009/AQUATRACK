@@ -14,6 +14,7 @@ def get_connection(db_path):
     os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     return conn
@@ -287,18 +288,29 @@ def list_public_pending_reports(db_path):
 def list_staff_reports(db_path, verification="pending"):
     conn = get_connection(db_path)
     try:
-        where = "" if verification == "all" else "WHERE r.verification_status = 'pending'"
-        rows = conn.execute(
-            f"""
-            SELECT r.id, r.water_point_id, w.name AS water_point_name,
-                   r.reported_status, r.note, r.submitted_at,
-                   r.verification_status, r.reviewed_at
-            FROM reports r
-            JOIN water_points w ON w.id = r.water_point_id
-            {where}
-            ORDER BY r.submitted_at DESC, r.id DESC
-            """
-        ).fetchall()
+        if verification == "all":
+            rows = conn.execute(
+                """
+                SELECT r.id, r.water_point_id, w.name AS water_point_name,
+                       r.reported_status, r.note, r.submitted_at,
+                       r.verification_status, r.reviewed_at
+                FROM reports r
+                JOIN water_points w ON w.id = r.water_point_id
+                ORDER BY r.submitted_at DESC, r.id DESC
+                """
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT r.id, r.water_point_id, w.name AS water_point_name,
+                       r.reported_status, r.note, r.submitted_at,
+                       r.verification_status, r.reviewed_at
+                FROM reports r
+                JOIN water_points w ON w.id = r.water_point_id
+                WHERE r.verification_status = 'pending'
+                ORDER BY r.submitted_at DESC, r.id DESC
+                """
+            ).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()

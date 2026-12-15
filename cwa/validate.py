@@ -296,3 +296,20 @@ class RateLimiter:
 
     def reset(self, key):
         self.hits.pop(key, None)
+
+
+def sanitize_csv_cell(val):
+    if val is None:
+        return ""
+    s = str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
+def parse_positive_int(raw):
+    try:
+        val = int(str(raw).strip())
+        return val if val > 0 else None
+    except (TypeError, ValueError):
+        return None

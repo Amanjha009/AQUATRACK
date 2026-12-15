@@ -30,7 +30,7 @@ Open `http://localhost:3000` in your browser.
 
 ## Commands
 - `python app.py` — Start the Flask server (auto-creates `data/campus-water.db` with `wp-301`).
-- `python -m unittest discover -s tests -v` — Run all 12 algorithm and API tests.
+- `python -m unittest discover -s tests -v` — Run all 17 algorithm and API tests.
 - `python scripts/reset_db.py` — Reset `data/campus-water.db` to the single `wp-301` (`Not Verified`) row.
 - `python scripts/seed_demo.py` — Seed `DEMO – ...` sample points for screenshot demos.
 - `python scripts/make_poster.py` — Generate A4 print-ready `public/poster.html` with local SVG QR code.

@@ -33,7 +33,14 @@ from .db import (
     update_water_point,
 )
 from .live import publish_change
-from .validate import RateLimiter, validate_report, validate_status_update, validate_water_point
+from .validate import (
+    RateLimiter,
+    parse_positive_int,
+    sanitize_csv_cell,
+    validate_report,
+    validate_status_update,
+    validate_water_point,
+)
 
 web_bp = Blueprint("web", __name__)
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -309,22 +316,28 @@ def staff_page():
             error_msg = "Session expired. Please sign in again."
 
         elif action == "confirm_report":
-            rid = int(request.form.get("report_id", 0))
-            pt, err = confirm_report(db_path, rid)
-            if err:
-                error_msg = "Report could not be confirmed."
+            rid = parse_positive_int(request.form.get("report_id"))
+            if rid is None:
+                error_msg = "Invalid report ID."
             else:
-                publish_change(pt["id"], pt["status_updated_at"])
-                success_msg = "Report confirmed as empty."
+                pt, err = confirm_report(db_path, rid)
+                if err:
+                    error_msg = "Report could not be confirmed."
+                else:
+                    publish_change(pt["id"], pt["status_updated_at"])
+                    success_msg = "Report confirmed as empty."
 
         elif action == "dismiss_report":
-            rid = int(request.form.get("report_id", 0))
-            rep, err = dismiss_report(db_path, rid)
-            if err:
-                error_msg = "Report could not be dismissed."
+            rid = parse_positive_int(request.form.get("report_id"))
+            if rid is None:
+                error_msg = "Invalid report ID."
             else:
-                publish_change(rep["water_point_id"], rep["reviewed_at"])
-                success_msg = "Report dismissed."
+                rep, err = dismiss_report(db_path, rid)
+                if err:
+                    error_msg = "Report could not be dismissed."
+                else:
+                    publish_change(rep["water_point_id"], rep["reviewed_at"])
+                    success_msg = "Report dismissed."
 
         elif action == "mark_refilled":
             wp_id = request.form.get("water_point_id", "")
@@ -492,14 +505,14 @@ def staff_history_csv_web():
     for row in rows:
         writer.writerow(
             [
-                row["id"],
-                row["water_point_id"],
-                row["water_point_name"],
-                row["old_status"] or "",
-                row["new_status"],
-                row["changed_at"],
-                row["source"],
-                row["note"] or "",
+                sanitize_csv_cell(row["id"]),
+                sanitize_csv_cell(row["water_point_id"]),
+                sanitize_csv_cell(row["water_point_name"]),
+                sanitize_csv_cell(row["old_status"] or ""),
+                sanitize_csv_cell(row["new_status"]),
+                sanitize_csv_cell(row["changed_at"]),
+                sanitize_csv_cell(row["source"]),
+                sanitize_csv_cell(row["note"] or ""),
             ]
         )
     return Response(

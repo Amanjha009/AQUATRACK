@@ -18,6 +18,7 @@ from .db import (
 )
 from .validate import (
     RateLimiter,
+    sanitize_csv_cell,
     validate_pin,
     validate_status_update,
     validate_water_point,
@@ -178,14 +179,14 @@ def staff_history_csv():
     for row in rows:
         writer.writerow(
             [
-                row["id"],
-                row["water_point_id"],
-                row["water_point_name"],
-                row["old_status"] or "",
-                row["new_status"],
-                row["changed_at"],
-                row["source"],
-                row["note"] or "",
+                sanitize_csv_cell(row["id"]),
+                sanitize_csv_cell(row["water_point_id"]),
+                sanitize_csv_cell(row["water_point_name"]),
+                sanitize_csv_cell(row["old_status"] or ""),
+                sanitize_csv_cell(row["new_status"]),
+                sanitize_csv_cell(row["changed_at"]),
+                sanitize_csv_cell(row["source"]),
+                sanitize_csv_cell(row["note"] or ""),
             ]
         )
 
