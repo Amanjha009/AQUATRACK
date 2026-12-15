@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{% block title %}Campus Water Access{% endblock %}</title>
+  <title>{% block title %}AquaTrack — Campus Water Access{% endblock %}</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/manifest.json">
   <link rel="stylesheet" href="/css/theme.css">
@@ -16,15 +16,43 @@
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.2" aria-hidden="true">
           <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path>
         </svg>
-        <span>Campus Water Access</span>
+        <span>AquaTrack</span>
       </a>
       <nav class="site-nav open" aria-label="Primary">
-        <a href="/" {% if active_page == 'home' %}aria-current="page"{% endif %}>Home</a>
-        <a href="/find.html" {% if active_page == 'find' %}aria-current="page"{% endif %}>Find Water</a>
-        <a href="/map.html" {% if active_page == 'map' %}aria-current="page"{% endif %}>Map</a>
-        <a href="/report.html" {% if active_page == 'report' %}aria-current="page"{% endif %}>Report</a>
-        <a href="/about.html" {% if active_page == 'about' %}aria-current="page"{% endif %}>About</a>
-        <a href="/staff.html" {% if active_page == 'staff' %}aria-current="page"{% endif %}>Staff</a>
+        {% if current_user %}
+          {% if current_user.role == 'student' %}
+            <a href="/" {% if active_page == 'home' %}aria-current="page"{% endif %}>Home</a>
+            <a href="/find.html" {% if active_page == 'find' %}aria-current="page"{% endif %}>Find Water</a>
+            <a href="/map.html" {% if active_page == 'map' %}aria-current="page"{% endif %}>Map</a>
+            <a href="/complaints" {% if active_page == 'complaints' %}aria-current="page"{% endif %}>Complaints</a>
+            <a href="/report.html" {% if active_page == 'report' %}aria-current="page"{% endif %}>Quick Report</a>
+            <a href="/about.html" {% if active_page == 'about' %}aria-current="page"{% endif %}>About</a>
+            <form method="post" action="/logout" class="nav-logout-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-secondary btn-sm">Sign out ({{ current_user.name }})</button>
+            </form>
+          {% elif current_user.role == 'ground_staff' %}
+            <a href="/admin/ground" {% if active_page == 'ground' %}aria-current="page"{% endif %}>Ground Panel</a>
+            <form method="post" action="/admin/logout" class="nav-logout-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-secondary btn-sm">Sign out ({{ current_user.name }})</button>
+            </form>
+          {% else %}
+            <a href="/admin/manager" {% if active_page == 'manager' %}aria-current="page"{% endif %}>Manager Inbox</a>
+            <a href="/admin/ground" {% if active_page == 'ground' %}aria-current="page"{% endif %}>Ground View</a>
+            <a href="/staff.html" {% if active_page == 'staff' %}aria-current="page"{% endif %}>Water Points</a>
+            {% if current_user.role == 'admin' %}
+              <a href="/admin/users" {% if active_page == 'users' %}aria-current="page"{% endif %}>Users</a>
+            {% endif %}
+            <form method="post" action="/admin/logout" class="nav-logout-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-secondary btn-sm">Sign out ({{ current_user.name }})</button>
+            </form>
+          {% endif %}
+        {% else %}
+          <a href="/login" {% if active_page == 'login' %}aria-current="page"{% endif %}>Student Login</a>
+          <a href="/admin/login">Staff Portal</a>
+        {% endif %}
       </nav>
     </div>
   </header>

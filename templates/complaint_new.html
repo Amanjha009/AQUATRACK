@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Raise Complaint — AquaTrack{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <h1>Raise a Water-Point Complaint</h1>
+  <p class="muted">Upload 1–3 photos and confirm the water station. Coordinates are used only to suggest the nearest 3 stations.</p>
+</section>
+
+{% if error_msg %}
+  <div class="banner banner-error mb-16">{{ error_msg }}</div>
+{% endif %}
+
+{% if suggested %}
+<section class="card">
+  <h2>Nearest 3 Stations (Confirm One Below)</h2>
+  <ul>
+    {% for s in suggested %}
+      <li><strong>{{ s.name }}</strong> — {{ s.distance_m }} m away</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="card">
+  <form method="post" action="/complaints/new" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="form-group">
+      <label for="c-station">Water station (required)</label>
+      <select id="c-station" name="station_id" required>
+        <option value="">-- Select water station --</option>
+        {% for pt in points %}
+          <option value="{{ pt.id }}">{{ pt.name }}{% if pt.building %} ({{ pt.building }}){% endif %}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="form-group">
+      <label for="c-cat">Category</label>
+      <select id="c-cat" name="category" required>
+        <option value="empty">Empty / No water</option>
+        <option value="leakage">Leakage</option>
+        <option value="contamination">Water quality / contamination</option>
+        <option value="broken_tap">Broken tap / dispenser</option>
+        <option value="other">Other</option>
+      </select>
+    </div>
+
+    <div class="form-group">
+      <label for="c-desc">Description (5–500 characters)</label>
+      <textarea id="c-desc" name="description" required minlength="5" maxlength="500" placeholder="Describe the issue clearly"></textarea>
+    </div>
+
+    <div class="coord-grid">
+      <div class="form-group">
+        <label for="c-lat">Latitude (optional if station has coordinates)</label>
+        <input id="c-lat" name="lat" type="text" value="{{ lat }}" placeholder="e.g. 12.642098">
+      </div>
+      <div class="form-group">
+        <label for="c-lng">Longitude</label>
+        <input id="c-lng" name="lng" type="text" value="{{ lng }}" placeholder="e.g. 77.440801">
+      </div>
+    </div>
+    <input id="c-acc" name="accuracy_m" type="hidden" value="{{ accuracy_m }}">
+
+    <div class="btn-row mb-16">
+      <button type="button" id="btn-geolocate" class="btn btn-secondary">Use My GPS Coordinates</button>
+      <span id="geo-status" class="small muted"></span>
+    </div>
+
+    <div class="form-group">
+      <label for="c-photos">Before photos (1–3 JPEG/PNG/WebP, max 5 MB each; EXIF stripped automatically)</label>
+      <input id="c-photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
+    </div>
+
+    <button type="submit" class="btn btn-primary">Submit Complaint</button>
+  </form>
+</section>
+
+<script src="/js/geolocate.js" defer></script>
+{% endblock %}

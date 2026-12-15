@@ -2,10 +2,6 @@
 {% block title %}Staff Console — Campus Water Access{% endblock %}
 
 {% block content %}
-<div class="banner banner-warn">
-  Demo-only staff access. Not production-grade authentication.
-</div>
-
 {% if error_msg %}
   <div class="banner banner-error" role="alert">{{ error_msg }}</div>
 {% endif %}
@@ -13,43 +9,35 @@
   <div class="banner banner-success" aria-live="polite">{{ success_msg }}</div>
 {% endif %}
 
-{% if not logged_in %}
   <section class="card">
-    <h1>Staff Login</h1>
-    <form method="post" action="/staff.html">
-      <input type="hidden" name="action" value="login">
-      <div class="form-group">
-        <label for="staff-pin">Staff PIN</label>
-        <input id="staff-pin" name="pin" type="password" autocomplete="current-password" required placeholder="Enter staff PIN">
-      </div>
-      <button type="submit" class="btn btn-primary">Sign in</button>
-    </form>
-  </section>
-{% else %}
-  <section class="card">
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-      <h1>Staff Console</h1>
+    <div class="flex-between">
+      <h1>Water Points Console</h1>
       <form method="post" action="/staff.html">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="action" value="logout">
         <button type="submit" class="btn btn-secondary">Log out</button>
       </form>
     </div>
   </section>
 
+  {% if current_user and current_user.role == 'admin' and config.get('APP_ENV') != 'production' %}
   <section class="card">
-    <h2>Viva Presentation Demo Controls</h2>
+    <h2>Viva Presentation Demo Controls (Admin Only)</h2>
     <p class="small muted">Use these buttons during live demonstrations to test both "Fits / Exceeds" and "No verified alternative" in seconds.</p>
     <div class="btn-row">
       <form method="post" action="/staff.html">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="action" value="load_demo">
         <button type="submit" class="btn btn-primary">Load Demo Alternative (For Viva Demo)</button>
       </form>
       <form method="post" action="/staff.html">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="action" value="reset_clean">
         <button type="submit" class="btn btn-secondary">Reset to Clean State</button>
       </form>
     </div>
   </section>
+  {% endif %}
 
   <section class="card">
     <h2>Pending reports</h2>
@@ -67,13 +55,15 @@
               <td class="muted">{{ format_ist(r.submitted_at) }}</td>
               <td>{{ r.note or '-' }}</td>
               <td>
-                <div class="btn-row" style="margin-top:0;">
+                <div class="btn-row mt-0">
                   <form method="post" action="/staff.html">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="action" value="confirm_report">
                     <input type="hidden" name="report_id" value="{{ r.id }}">
                     <button type="submit" class="btn btn-danger">Confirm empty</button>
                   </form>
                   <form method="post" action="/staff.html">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="action" value="dismiss_report">
                     <input type="hidden" name="report_id" value="{{ r.id }}">
                     <button type="submit" class="btn btn-secondary">Dismiss</button>
@@ -111,15 +101,17 @@
 
         <div class="btn-row">
           <form method="post" action="/staff.html">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="action" value="mark_refilled">
             <input type="hidden" name="water_point_id" value="{{ pt.id }}">
             <button type="submit" class="btn btn-primary">Mark refilled (Available)</button>
           </form>
 
-          <form method="post" action="/staff.html" style="display:flex; gap:8px; align-items:center;">
+          <form method="post" action="/staff.html" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="action" value="set_status">
             <input type="hidden" name="water_point_id" value="{{ pt.id }}">
-            <select name="status" style="width:auto;">
+            <select name="status" class="w-auto">
               <option value="available" {% if pt.status == 'available' %}selected{% endif %}>Available</option>
               <option value="empty" {% if pt.status == 'empty' %}selected{% endif %}>Empty</option>
               <option value="not_verified" {% if pt.status == 'not_verified' %}selected{% endif %}>Not Verified</option>
@@ -129,6 +121,7 @@
 
           {% if not pt.is_primary %}
           <form method="post" action="/staff.html">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="action" value="deactivate_point">
             <input type="hidden" name="water_point_id" value="{{ pt.id }}">
             <button type="submit" class="btn btn-danger">Deactivate</button>
@@ -136,9 +129,10 @@
           {% endif %}
         </div>
 
-        <details style="margin-top: 12px;">
+        <details class="mt-12">
           <summary class="btn btn-secondary">Edit details &amp; coordinates</summary>
-          <form method="post" action="/staff.html" style="margin-top: 12px;">
+          <form method="post" action="/staff.html" class="mt-12">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="action" value="edit_point">
             <input type="hidden" name="water_point_id" value="{{ pt.id }}">
             <div class="form-group"><label>Name</label><input name="name" type="text" value="{{ pt.name }}" required></div>
@@ -147,7 +141,7 @@
             <div class="form-group"><label>Landmark</label><input name="landmark" type="text" value="{{ pt.landmark }}" required></div>
             <div class="form-group"><label>Description</label><input name="description" type="text" value="{{ pt.description or '' }}"></div>
             <div class="form-group">
-              <label><input name="accessible" type="checkbox" {% if pt.accessible %}checked{% endif %} style="width:18px;height:18px;"> Students can access it</label>
+              <label><input name="accessible" type="checkbox" {% if pt.accessible %}checked{% endif %} class="checkbox-sm"> Students can access it</label>
             </div>
             <div class="form-grid-3">
               <div class="form-group"><label>Walk there (min)</label><input name="walk_to_min" type="number" step="any" value="{{ pt.walk_to_min if pt.walk_to_min is not none else '' }}"></div>
@@ -161,7 +155,8 @@
             <button type="submit" class="btn btn-primary">Save details</button>
           </form>
           {% if pt.lat is not none and pt.lng is not none %}
-          <form method="post" action="/staff.html" style="margin-top: 8px;">
+          <form method="post" action="/staff.html" class="mt-8">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="action" value="clear_location">
             <input type="hidden" name="water_point_id" value="{{ pt.id }}">
             <button type="submit" class="btn btn-secondary">Clear location</button>
@@ -176,6 +171,7 @@
   <section class="card">
     <h2>Add verified water point</h2>
     <form method="post" action="/staff.html">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="action" value="add_point">
       <div class="form-group"><label for="add-name">Name</label><input id="add-name" name="name" type="text" minlength="3" maxlength="80" required></div>
       <div class="form-group"><label for="add-building">Building</label><input id="add-building" name="building" type="text" maxlength="80" required></div>
@@ -183,7 +179,7 @@
       <div class="form-group"><label for="add-landmark">Nearby classroom or landmark</label><input id="add-landmark" name="landmark" type="text" maxlength="80" required></div>
       <div class="form-group"><label for="add-desc">Description (optional)</label><textarea id="add-desc" name="description" maxlength="200"></textarea></div>
       <div class="form-group">
-        <label><input name="accessible" type="checkbox" style="width:20px;height:20px;"> Students can access it</label>
+        <label><input name="accessible" type="checkbox" class="checkbox-sm"> Students can access it</label>
       </div>
       <div class="form-grid-3">
         <div class="form-group"><label for="add-w1">Walk there (min)</label><input id="add-w1" name="walk_to_min" type="number" min="0" max="60" step="any"></div>
@@ -195,8 +191,8 @@
         <div class="form-group"><label for="add-lat">Latitude (optional)</label><input id="add-lat" name="lat" type="text" placeholder="e.g. 12.641800 (or paste 'lat, lng')"></div>
         <div class="form-group"><label for="add-lng">Longitude (optional)</label><input id="add-lng" name="lng" type="text" placeholder="e.g. 77.440400"></div>
       </div>
-      <div class="form-group" style="margin-top: 12px;">
-        <label><input name="location_verified" type="checkbox" style="width:20px;height:20px;"> I have physically visited and verified this location</label>
+      <div class="form-group mt-12">
+        <label><input name="location_verified" type="checkbox" class="checkbox-sm"> I have physically visited and verified this location</label>
       </div>
       <button type="submit" class="btn btn-primary">Add water point</button>
       <p class="small muted">Check 'I have physically visited and verified this location' to enable saving.</p>
@@ -204,8 +200,8 @@
   </section>
 
   <section class="card">
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
-      <h2 style="margin:0;">Status history</h2>
+    <div class="flex-between mb-12">
+      <h2 class="m-0">Status history</h2>
       <a href="/staff/history.csv" class="btn btn-secondary">Download CSV</a>
     </div>
     {% if not history %}
@@ -230,5 +226,4 @@
       </div>
     {% endif %}
   </section>
-{% endif %}
 {% endblock %}

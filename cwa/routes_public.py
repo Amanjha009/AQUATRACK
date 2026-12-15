@@ -3,6 +3,7 @@ import os
 import queue
 from flask import Blueprint, Response, current_app, jsonify, request, stream_with_context
 
+from .auth import login_required
 from .breakcheck import break_check
 from .config import get_current_break_status
 from .db import (
@@ -11,10 +12,12 @@ from .db import (
     list_active_water_points,
     list_public_pending_reports,
 )
+from .extensions import limiter
 from .live import publish_change, subscribe, unsubscribe
 from .validate import RateLimiter, validate_break_check, validate_report
 
 public_bp = Blueprint("public_api", __name__, url_prefix="/api")
+limiter.limit("60 per minute")(public_bp)
 _report_limiter = RateLimiter(max_attempts=5, window_seconds=10 * 60)
 
 
@@ -24,11 +27,13 @@ def health():
 
 
 @public_bp.get("/water-points")
+@login_required
 def water_points():
     return jsonify(list_active_water_points(current_app.config["DB_PATH"]))
 
 
 @public_bp.get("/water-points/primary")
+@login_required
 def primary_water_point():
     primary = get_primary_water_point(current_app.config["DB_PATH"])
     if not primary:
@@ -37,6 +42,7 @@ def primary_water_point():
 
 
 @public_bp.post("/reports")
+@login_required
 def submit_report():
     client_key = request.remote_addr or "local"
     if _report_limiter.is_limited(client_key):
@@ -68,19 +74,26 @@ def submit_report():
 
 
 @public_bp.get("/reports/pending")
+@login_required
 def pending_reports():
     return jsonify(list_public_pending_reports(current_app.config["DB_PATH"]))
 
 
 @public_bp.get("/breaks")
+@login_required
 def breaks_info():
     return jsonify(get_current_break_status())
 
 
 @public_bp.get("/stream")
+@login_required
 def stream_changes():
+    client_ip = request.remote_addr or "local"
+    q = subscribe(client_ip)
+    if q is None:
+        return jsonify({"error": "Too many active live stream connections."}), 429
+
     def generate():
-        q = subscribe()
         try:
             yield ": connected\n\n"
             while True:
@@ -100,6 +113,7 @@ def stream_changes():
 
 
 @public_bp.post("/break-check")
+@login_required
 def run_break_check():
     body = request.get_json(silent=False)
     payload, err = validate_break_check(body)

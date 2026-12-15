@@ -1,7 +1,7 @@
 import os
 import secrets
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from .status import compute_display_status
 
@@ -14,6 +14,7 @@ def get_connection(db_path):
     os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     return conn
@@ -51,10 +52,76 @@ def init_db(db_path):
                     created_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS schema_version (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    role TEXT NOT NULL CHECK (role IN ('student', 'ground_staff', 'manager', 'admin')),
+                    name TEXT NOT NULL,
+                    identifier TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    last_login_at TEXT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS user_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS login_attempts (
+                    key TEXT PRIMARY KEY,
+                    fail_count INTEGER NOT NULL DEFAULT 0,
+                    first_fail_at TEXT NOT NULL,
+                    locked_until TEXT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS staff_sessions (
                     token_hash TEXT PRIMARY KEY,
                     created_at TEXT NOT NULL,
                     expires_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS complaints (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    student_id INTEGER NOT NULL REFERENCES users(id),
+                    station_id TEXT NOT NULL REFERENCES water_points(id),
+                    category TEXT NOT NULL CHECK (category IN ('empty', 'leakage', 'contamination', 'broken_tap', 'other')),
+                    description TEXT NOT NULL,
+                    lat REAL NULL,
+                    lng REAL NULL,
+                    accuracy_m REAL NULL,
+                    status TEXT NOT NULL CHECK (status IN ('open', 'assigned', 'in_progress', 'completed_pending_review', 'resolved', 'rejected')) DEFAULT 'open',
+                    assigned_to INTEGER NULL REFERENCES users(id),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS complaint_media (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    complaint_id INTEGER NOT NULL REFERENCES complaints(id) ON DELETE CASCADE,
+                    uploader_id INTEGER NOT NULL REFERENCES users(id),
+                    kind TEXT NOT NULL CHECK (kind IN ('before', 'after')),
+                    file_key TEXT NOT NULL UNIQUE,
+                    mime TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS complaint_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    complaint_id INTEGER NOT NULL REFERENCES complaints(id) ON DELETE CASCADE,
+                    actor_id INTEGER NOT NULL REFERENCES users(id),
+                    event TEXT NOT NULL,
+                    note TEXT NULL,
+                    created_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS location_history (
@@ -104,8 +171,17 @@ def init_db(db_path):
             if "position_set_at" not in cols:
                 conn.execute("ALTER TABLE water_points ADD COLUMN position_set_at TEXT NULL")
             _seed_primary_if_empty(conn)
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (1, ?)",
+                (now_iso(),),
+            )
     finally:
         conn.close()
+    try:
+        if os.path.exists(db_path):
+            os.chmod(db_path, 0o600)
+    except OSError:
+        pass
 
 
 def _seed_primary_if_empty(conn):
@@ -151,8 +227,17 @@ def reset_db(db_path):
             conn.execute("DELETE FROM reports")
             conn.execute("DELETE FROM water_points")
             _seed_primary_if_empty(conn)
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (1, ?)",
+                (now_iso(),),
+            )
     finally:
         conn.close()
+    try:
+        if os.path.exists(db_path):
+            os.chmod(db_path, 0o600)
+    except OSError:
+        pass
 
 
 def _format_point(conn, row):
@@ -287,18 +372,29 @@ def list_public_pending_reports(db_path):
 def list_staff_reports(db_path, verification="pending"):
     conn = get_connection(db_path)
     try:
-        where = "" if verification == "all" else "WHERE r.verification_status = 'pending'"
-        rows = conn.execute(
-            f"""
-            SELECT r.id, r.water_point_id, w.name AS water_point_name,
-                   r.reported_status, r.note, r.submitted_at,
-                   r.verification_status, r.reviewed_at
-            FROM reports r
-            JOIN water_points w ON w.id = r.water_point_id
-            {where}
-            ORDER BY r.submitted_at DESC, r.id DESC
-            """
-        ).fetchall()
+        if verification == "all":
+            rows = conn.execute(
+                """
+                SELECT r.id, r.water_point_id, w.name AS water_point_name,
+                       r.reported_status, r.note, r.submitted_at,
+                       r.verification_status, r.reviewed_at
+                FROM reports r
+                JOIN water_points w ON w.id = r.water_point_id
+                ORDER BY r.submitted_at DESC, r.id DESC
+                """
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT r.id, r.water_point_id, w.name AS water_point_name,
+                       r.reported_status, r.note, r.submitted_at,
+                       r.verification_status, r.reviewed_at
+                FROM reports r
+                JOIN water_points w ON w.id = r.water_point_id
+                WHERE r.verification_status = 'pending'
+                ORDER BY r.submitted_at DESC, r.id DESC
+                """
+            ).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
@@ -649,5 +745,510 @@ def is_staff_session_valid(db_path, token_hash, now_str):
                 conn.execute("DELETE FROM staff_sessions WHERE token_hash = ?", (token_hash,))
             return False
         return True
+    finally:
+        conn.close()
+
+
+# --- Users, Sessions, and Login Throttling ---
+
+
+def create_user(db_path, role, name, identifier, password_hash):
+    conn = get_connection(db_path)
+    try:
+        norm_id = identifier.strip().lower()
+        existing = conn.execute(
+            "SELECT id FROM users WHERE lower(identifier) = ?", (norm_id,)
+        ).fetchone()
+        if existing:
+            return None, "duplicate"
+        ts = now_iso()
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO users (role, name, identifier, password_hash, is_active, created_at)
+                VALUES (?, ?, ?, ?, 1, ?)
+                """,
+                (role, name.strip(), norm_id, password_hash, ts),
+            )
+            uid = cur.lastrowid
+        row = conn.execute(
+            "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        return dict(row), None
+    finally:
+        conn.close()
+
+
+def get_user_by_identifier(db_path, identifier):
+    conn = get_connection(db_path)
+    try:
+        norm_id = str(identifier or "").strip().lower()
+        row = conn.execute(
+            "SELECT * FROM users WHERE lower(identifier) = ?", (norm_id,)
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_user_by_id(db_path, user_id):
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def list_users(db_path, role=None):
+    conn = get_connection(db_path)
+    try:
+        if role:
+            rows = conn.execute(
+                "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users WHERE role = ? ORDER BY id ASC",
+                (role,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users ORDER BY role ASC, id ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def set_user_active(db_path, user_id, is_active):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            cur = conn.execute(
+                "UPDATE users SET is_active = ? WHERE id = ?",
+                (1 if is_active else 0, user_id),
+            )
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def create_user_session(db_path, session_id_hash, user_id, created_at, expires_at):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM user_sessions WHERE expires_at <= ?", (created_at,))
+            conn.execute(
+                "INSERT INTO user_sessions (session_id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                (session_id_hash, user_id, created_at, expires_at),
+            )
+            conn.execute(
+                "UPDATE users SET last_login_at = ? WHERE id = ?",
+                (created_at, user_id),
+            )
+    finally:
+        conn.close()
+
+
+def get_user_by_session(db_path, session_id_hash, now_str):
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT u.id, u.role, u.name, u.identifier, u.is_active, s.expires_at
+            FROM user_sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.session_id = ?
+            """,
+            (session_id_hash,),
+        ).fetchone()
+        if not row:
+            return None
+        if row["expires_at"] <= now_str or not row["is_active"]:
+            with conn:
+                conn.execute("DELETE FROM user_sessions WHERE session_id = ?", (session_id_hash,))
+            return None
+        return {
+            "id": row["id"],
+            "role": row["role"],
+            "name": row["name"],
+            "identifier": row["identifier"],
+            "is_active": bool(row["is_active"]),
+        }
+    finally:
+        conn.close()
+
+
+def revoke_user_session(db_path, session_id_hash):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM user_sessions WHERE session_id = ?", (session_id_hash,))
+    finally:
+        conn.close()
+
+
+def purge_expired_sessions(db_path, now_str):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM user_sessions WHERE expires_at <= ?", (now_str,))
+    finally:
+        conn.close()
+
+
+def check_login_throttle(db_path, key):
+    """Returns (is_locked, retry_after_seconds)."""
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            "SELECT fail_count, first_fail_at, locked_until FROM login_attempts WHERE key = ?",
+            (key,),
+        ).fetchone()
+        if not row or not row["locked_until"]:
+            return False, 0
+        now_dt = datetime.now(timezone.utc)
+        locked_dt = datetime.fromisoformat(row["locked_until"].replace("Z", "+00:00"))
+        if now_dt < locked_dt:
+            return True, max(1, int((locked_dt - now_dt).total_seconds()))
+        return False, 0
+    finally:
+        conn.close()
+
+
+def record_login_failure(db_path, key, threshold=5, window_seconds=600):
+    conn = get_connection(db_path)
+    try:
+        now_dt = datetime.now(timezone.utc)
+        now_str = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        row = conn.execute(
+            "SELECT fail_count, first_fail_at FROM login_attempts WHERE key = ?",
+            (key,),
+        ).fetchone()
+
+        if row:
+            first_dt = datetime.fromisoformat(row["first_fail_at"].replace("Z", "+00:00"))
+            if (now_dt - first_dt).total_seconds() > window_seconds:
+                fail_count = 1
+                first_str = now_str
+            else:
+                fail_count = row["fail_count"] + 1
+                first_str = row["first_fail_at"]
+        else:
+            fail_count = 1
+            first_str = now_str
+
+        locked_until = None
+        if fail_count >= threshold:
+            lock_secs = min(60 * (2 ** (fail_count - threshold)), 3600)
+            locked_until = (now_dt + timedelta(seconds=lock_secs)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO login_attempts (key, fail_count, first_fail_at, locked_until)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    fail_count = excluded.fail_count,
+                    first_fail_at = excluded.first_fail_at,
+                    locked_until = excluded.locked_until
+                """,
+                (key, fail_count, first_str, locked_until),
+            )
+    finally:
+        conn.close()
+
+
+def reset_login_throttle(db_path, key):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM login_attempts WHERE key = ?", (key,))
+    finally:
+        conn.close()
+
+
+# --- Complaints, Media, and Events ---
+
+
+def create_complaint(db_path, student_id, station_id, category, description, lat, lng, accuracy_m, media_items):
+    conn = get_connection(db_path)
+    try:
+        station = conn.execute(
+            "SELECT id FROM water_points WHERE id = ? AND is_active = 1",
+            (station_id,),
+        ).fetchone()
+        if not station:
+            return None, "station_not_found"
+
+        ts = now_iso()
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO complaints (
+                    student_id, station_id, category, description,
+                    lat, lng, accuracy_m, status, assigned_to, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, ?)
+                """,
+                (student_id, station_id, category, description, lat, lng, accuracy_m, ts, ts),
+            )
+            cid = cur.lastrowid
+            for item in media_items:
+                conn.execute(
+                    """
+                    INSERT INTO complaint_media (
+                        complaint_id, uploader_id, kind, file_key, mime, size_bytes, sha256, created_at
+                    ) VALUES (?, ?, 'before', ?, ?, ?, ?, ?)
+                    """,
+                    (cid, student_id, item["file_key"], item["mime"], item["size_bytes"], item["sha256"], ts),
+                )
+            conn.execute(
+                """
+                INSERT INTO complaint_events (complaint_id, actor_id, event, note, created_at)
+                VALUES (?, ?, 'created', ?, ?)
+                """,
+                (cid, student_id, description[:200], ts),
+            )
+        return get_complaint_by_id(db_path, cid), None
+    finally:
+        conn.close()
+
+
+def get_complaint_by_id(db_path, complaint_id):
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT c.*, w.name AS station_name,
+                   s.name AS student_name, s.identifier AS student_identifier,
+                   g.name AS assigned_name
+            FROM complaints c
+            JOIN water_points w ON w.id = c.station_id
+            JOIN users s ON s.id = c.student_id
+            LEFT JOIN users g ON g.id = c.assigned_to
+            WHERE c.id = ?
+            """,
+            (complaint_id,),
+        ).fetchone()
+        if not row:
+            return None
+        comp = dict(row)
+        media = conn.execute(
+            """
+            SELECT m.*, u.name AS uploader_name
+            FROM complaint_media m
+            JOIN users u ON u.id = m.uploader_id
+            WHERE m.complaint_id = ?
+            ORDER BY m.created_at ASC, m.id ASC
+            """,
+            (complaint_id,),
+        ).fetchall()
+        events = conn.execute(
+            """
+            SELECT e.*, u.name AS actor_name, u.role AS actor_role
+            FROM complaint_events e
+            JOIN users u ON u.id = e.actor_id
+            WHERE e.complaint_id = ?
+            ORDER BY e.created_at ASC, e.id ASC
+            """,
+            (complaint_id,),
+        ).fetchall()
+        comp["media"] = [dict(m) for m in media]
+        comp["events"] = [dict(e) for e in events]
+        return comp
+    finally:
+        conn.close()
+
+
+def list_complaints(db_path, student_id=None, assigned_to=None, status=None, station_id=None, date_prefix=None):
+    conn = get_connection(db_path)
+    try:
+        date_like = f"{date_prefix}%" if date_prefix else None
+        rows = conn.execute(
+            """
+            SELECT c.*, w.name AS station_name,
+                   s.name AS student_name, s.identifier AS student_identifier,
+                   g.name AS assigned_name
+            FROM complaints c
+            JOIN water_points w ON w.id = c.station_id
+            JOIN users s ON s.id = c.student_id
+            LEFT JOIN users g ON g.id = c.assigned_to
+            WHERE (? IS NULL OR c.student_id = ?)
+              AND (? IS NULL OR c.assigned_to = ?)
+              AND (? IS NULL OR c.status = ?)
+              AND (? IS NULL OR c.station_id = ?)
+              AND (? IS NULL OR c.created_at LIKE ?)
+            ORDER BY c.updated_at DESC, c.id DESC
+            """,
+            (
+                student_id, student_id,
+                assigned_to, assigned_to,
+                status, status,
+                station_id, station_id,
+                date_like, date_like,
+            ),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def assign_complaint(db_path, complaint_id, manager_id, ground_staff_id, note=None):
+    conn = get_connection(db_path)
+    try:
+        comp = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+        if not comp:
+            return None, "not_found"
+        staff = conn.execute(
+            "SELECT id, name FROM users WHERE id = ? AND role = 'ground_staff' AND is_active = 1",
+            (ground_staff_id,),
+        ).fetchone()
+        if not staff:
+            return None, "staff_not_found"
+        ts = now_iso()
+        with conn:
+            conn.execute(
+                "UPDATE complaints SET assigned_to = ?, status = 'assigned', updated_at = ? WHERE id = ?",
+                (ground_staff_id, ts, complaint_id),
+            )
+            conn.execute(
+                "INSERT INTO complaint_events (complaint_id, actor_id, event, note, created_at) VALUES (?, ?, 'assigned', ?, ?)",
+                (complaint_id, manager_id, note or f"Assigned to {staff['name']}", ts),
+            )
+        return get_complaint_by_id(db_path, complaint_id), None
+    finally:
+        conn.close()
+
+
+def start_complaint_work(db_path, complaint_id, staff_id, note=None):
+    conn = get_connection(db_path)
+    try:
+        comp = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+        if not comp:
+            return None, "not_found"
+        if comp["assigned_to"] != staff_id:
+            return None, "forbidden"
+        if comp["status"] not in ("assigned", "rejected"):
+            return None, "invalid_state"
+        ts = now_iso()
+        with conn:
+            conn.execute(
+                "UPDATE complaints SET status = 'in_progress', updated_at = ? WHERE id = ?",
+                (ts, complaint_id),
+            )
+            conn.execute(
+                "INSERT INTO complaint_events (complaint_id, actor_id, event, note, created_at) VALUES (?, ?, 'in_progress', ?, ?)",
+                (complaint_id, staff_id, note or "Work started", ts),
+            )
+        return get_complaint_by_id(db_path, complaint_id), None
+    finally:
+        conn.close()
+
+
+def submit_complaint_completion(db_path, complaint_id, staff_id, media_items, note=None):
+    conn = get_connection(db_path)
+    try:
+        comp = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+        if not comp:
+            return None, "not_found"
+        if comp["assigned_to"] != staff_id:
+            return None, "forbidden"
+        if comp["status"] not in ("assigned", "in_progress", "rejected"):
+            return None, "invalid_state"
+        ts = now_iso()
+        with conn:
+            conn.execute(
+                "UPDATE complaints SET status = 'completed_pending_review', updated_at = ? WHERE id = ?",
+                (ts, complaint_id),
+            )
+            for item in media_items:
+                conn.execute(
+                    """
+                    INSERT INTO complaint_media (
+                        complaint_id, uploader_id, kind, file_key, mime, size_bytes, sha256, created_at
+                    ) VALUES (?, ?, 'after', ?, ?, ?, ?, ?)
+                    """,
+                    (complaint_id, staff_id, item["file_key"], item["mime"], item["size_bytes"], item["sha256"], ts),
+                )
+            conn.execute(
+                "INSERT INTO complaint_events (complaint_id, actor_id, event, note, created_at) VALUES (?, ?, 'completed_pending_review', ?, ?)",
+                (complaint_id, staff_id, note or "Submitted completion proof", ts),
+            )
+        return get_complaint_by_id(db_path, complaint_id), None
+    finally:
+        conn.close()
+
+
+def review_complaint(db_path, complaint_id, manager_id, decision, note=None):
+    if decision not in ("resolved", "rejected"):
+        return None, "invalid_decision"
+    conn = get_connection(db_path)
+    try:
+        comp = conn.execute("SELECT * FROM complaints WHERE id = ?", (complaint_id,)).fetchone()
+        if not comp:
+            return None, "not_found"
+        if comp["status"] != "completed_pending_review":
+            return None, "invalid_state"
+        ts = now_iso()
+        with conn:
+            conn.execute(
+                "UPDATE complaints SET status = ?, updated_at = ? WHERE id = ?",
+                (decision, ts, complaint_id),
+            )
+            conn.execute(
+                "INSERT INTO complaint_events (complaint_id, actor_id, event, note, created_at) VALUES (?, ?, ?, ?, ?)",
+                (complaint_id, manager_id, decision, note or f"Marked {decision}", ts),
+            )
+        return get_complaint_by_id(db_path, complaint_id), None
+    finally:
+        conn.close()
+
+
+def get_media_with_complaint(db_path, file_key):
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT m.*, c.student_id, c.assigned_to
+            FROM complaint_media m
+            JOIN complaints c ON c.id = m.complaint_id
+            WHERE m.file_key = ?
+            """,
+            (file_key,),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def purge_closed_complaint_media(db_path, upload_dir, retention_days=30):
+    """Delete stored media files for closed complaints older than retention_days."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=int(retention_days))).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    conn = get_connection(db_path)
+    removed = 0
+    try:
+        rows = conn.execute(
+            """
+            SELECT m.id, m.file_key
+            FROM complaint_media m
+            JOIN complaints c ON c.id = m.complaint_id
+            WHERE c.status IN ('resolved', 'rejected') AND c.updated_at <= ?
+            """,
+            (cutoff,),
+        ).fetchall()
+        with conn:
+            for r in rows:
+                path = os.path.join(upload_dir, r["file_key"])
+                if os.path.isfile(path):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+                conn.execute("DELETE FROM complaint_media WHERE id = ?", (r["id"],))
+                removed += 1
+        return removed
     finally:
         conn.close()

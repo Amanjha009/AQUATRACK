@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Manager Inbox — AquaTrack{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <h1>Manager Console</h1>
+  <p class="muted">Review all complaints, assign ground staff, approve/reject completions, and manage water points.</p>
+</section>
+
+<section class="card">
+  <h2>Quick Summary</h2>
+  <p>Active water points: <strong>{{ points|length }}</strong> &middot; Pending quick reports: <strong>{{ pending|length }}</strong> &middot; Ground staff accounts: <strong>{{ ground_users|length }}</strong></p>
+  <div class="btn-row">
+    <a href="/staff.html" class="btn btn-secondary">Manage Water Points &amp; History</a>
+    {% if current_user and current_user.role == 'admin' %}
+      <a href="/admin/users" class="btn btn-secondary">Manage Staff &amp; Users</a>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <h2>Complaint Inbox</h2>
+  <form method="get" action="/admin/manager" class="inline-form mb-16">
+    <select name="status" class="w-auto">
+      <option value="">All statuses</option>
+      {% for st in ['open', 'assigned', 'in_progress', 'completed_pending_review', 'resolved', 'rejected'] %}
+        <option value="{{ st }}" {% if status_filter == st %}selected{% endif %}>{{ st }}</option>
+      {% endfor %}
+    </select>
+    <select name="station_id" class="w-auto">
+      <option value="">All stations</option>
+      {% for pt in points %}
+        <option value="{{ pt.id }}" {% if station_filter == pt.id %}selected{% endif %}>{{ pt.name }}</option>
+      {% endfor %}
+    </select>
+    <input name="date" type="date" value="{{ date_filter }}" class="w-auto">
+    <button type="submit" class="btn btn-secondary btn-sm">Filter</button>
+    <a href="/admin/manager" class="btn btn-secondary btn-sm">Clear</a>
+  </form>
+  {% if complaints %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Station</th>
+            <th>Category</th>
+            <th>Status</th>
+            <th>Assigned To</th>
+            <th>Updated</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in complaints %}
+            <tr>
+              <td>#{{ c.id }}</td>
+              <td>{{ c.station_name or c.station_id }}</td>
+              <td>{{ c.category }}</td>
+              <td>{{ c.status }}</td>
+              <td>{{ c.assigned_name or 'Unassigned' }}</td>
+              <td>{{ format_ist(c.updated_at) }}</td>
+              <td><a href="/complaints/{{ c.id }}" class="btn btn-secondary btn-sm">Review</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No complaints submitted yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

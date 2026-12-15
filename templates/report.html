@@ -9,10 +9,10 @@
 
 <section class="card">
   {% if error_msg %}
-    <div class="banner banner-error" style="margin-bottom: 16px;">{{ error_msg }}</div>
+    <div class="banner banner-error mb-16">{{ error_msg }}</div>
   {% endif %}
   {% if success_report %}
-    <div class="banner banner-success" style="margin-bottom: 16px;">
+    <div class="banner banner-success mb-16">
       <p>Report #{{ success_report.id }} submitted.</p>
       <p>Submitted: {{ format_ist(success_report.submitted_at) }}</p>
       <p>Status: Awaiting staff verification</p>
@@ -20,6 +20,7 @@
   {% endif %}
 
   <form method="post" action="/report.html">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="form-group">
       <label for="water-point-select">Water point</label>
       <select id="water-point-select" name="water_point_id" required>
