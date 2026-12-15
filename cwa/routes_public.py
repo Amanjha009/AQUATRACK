@@ -1,20 +1,16 @@
 import json
-import os
 import queue
 from flask import Blueprint, Response, current_app, jsonify, request, stream_with_context
 
 from .auth import login_required
-from .breakcheck import break_check
-from .config import get_current_break_status
 from .db import (
     create_report,
-    get_primary_water_point,
-    list_active_water_points,
+    list_active_dispensers,
     list_public_pending_reports,
 )
 from .extensions import limiter
 from .live import publish_change, subscribe, unsubscribe
-from .validate import RateLimiter, validate_break_check, validate_report
+from .validate import RateLimiter, validate_report
 
 public_bp = Blueprint("public_api", __name__, url_prefix="/api")
 limiter.limit("60 per minute")(public_bp)
@@ -27,18 +23,10 @@ def health():
 
 
 @public_bp.get("/water-points")
+@public_bp.get("/dispensers")
 @login_required
 def water_points():
-    return jsonify(list_active_water_points(current_app.config["DB_PATH"]))
-
-
-@public_bp.get("/water-points/primary")
-@login_required
-def primary_water_point():
-    primary = get_primary_water_point(current_app.config["DB_PATH"])
-    if not primary:
-        return jsonify({"error": "Primary water point not found."}), 404
-    return jsonify(primary)
+    return jsonify(list_active_dispensers(current_app.config["DB_PATH"]))
 
 
 @public_bp.post("/reports")
@@ -66,7 +54,7 @@ def submit_report():
         payload["note"],
     )
     if db_err == "not_found":
-        return jsonify({"error": "Water point not found."}), 404
+        return jsonify({"error": "Dispenser not found."}), 404
 
     _report_limiter.record(client_key)
     publish_change(payload["water_point_id"], report["submitted_at"])
@@ -77,12 +65,6 @@ def submit_report():
 @login_required
 def pending_reports():
     return jsonify(list_public_pending_reports(current_app.config["DB_PATH"]))
-
-
-@public_bp.get("/breaks")
-@login_required
-def breaks_info():
-    return jsonify(get_current_break_status())
 
 
 @public_bp.get("/stream")
@@ -109,58 +91,4 @@ def stream_changes():
         stream_with_context(generate()),
         mimetype="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
-
-
-@public_bp.post("/break-check")
-@login_required
-def run_break_check():
-    body = request.get_json(silent=False)
-    payload, err = validate_break_check(body)
-    if err:
-        return jsonify({"error": err}), 400
-
-    db_path = current_app.config["DB_PATH"]
-    primary = get_primary_water_point(db_path)
-    if not primary:
-        return jsonify({"error": "Primary water point not found."}), 404
-
-    bucket_used = payload["bucket_status"]
-    if bucket_used is None:
-        disp = primary["display_status"]
-        if disp == "available":
-            bucket_used = "present"
-        elif disp == "empty":
-            bucket_used = "empty"
-        else:
-            bucket_used = "unknown"
-
-    all_points = list_active_water_points(db_path)
-    candidates = [
-        {
-            "id": pt["id"],
-            "name": pt["name"],
-            "building": pt["building"],
-            "floor": pt["floor"],
-            "landmark": pt["landmark"],
-            "available": pt["display_status"] == "available",
-            "accessible": pt["accessible"],
-            "walk_to_min": pt["walk_to_min"],
-            "collect_min": pt["collect_min"],
-            "walk_back_min": pt["walk_back_min"],
-        }
-        for pt in all_points
-        if not pt["is_primary"] and pt["location_verified"]
-    ]
-
-    result = break_check(bucket_used, payload["remaining_minutes"], candidates)
-    return jsonify(
-        {
-            "code": result["code"],
-            "bucket_used": bucket_used,
-            "remaining": payload["remaining_minutes"],
-            "best": result["best"],
-            "trace": result["trace"],
-            "note": "Estimate only. Actual walking time may change.",
-        }
     )

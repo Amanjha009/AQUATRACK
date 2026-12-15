@@ -1,3 +1,5 @@
+Archived — describes the earlier Classroom 301 version.
+
 # Screenshots
 
 Headless browser screenshots (`01-home-not-verified.png` through `16-test-results.png`) were **not captured** in this environment because neither Google Chrome/Chromium (with remote debugging) nor Playwright is installed on this machine.

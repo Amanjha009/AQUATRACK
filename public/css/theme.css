@@ -394,3 +394,44 @@ th { color: var(--ink); font-weight: 600; background: var(--paper); }
 .trace-list { margin: 8px 0 0 18px; padding: 0; display: grid; gap: 6px; }
 .media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-top: 8px; }
 .media-thumb { width: 100%; height: 160px; object-fit: cover; border-radius: var(--radius-control); border: 1px solid var(--line); }
+
+.floor-viewport {
+  width: 100%;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  touch-action: pan-x pan-y pinch-zoom;
+  -webkit-overflow-scrolling: touch;
+}
+.floor-stage {
+  position: relative;
+  width: 100%;
+  min-width: 100%;
+}
+.floor-img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.floor-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  min-height: 28px;
+  border-radius: var(--radius-control);
+  border: 2px solid #FFFFFF;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pin-available { background: var(--ok); color: #FFFFFF; }
+.pin-empty { background: var(--danger); color: #FFFFFF; }
+.pin-reported_pending { background: var(--accent); color: var(--ink); border-color: var(--ink); }
+.pin-not_verified { background: var(--muted); color: #FFFFFF; }
+.pin-shape { font-weight: 600; }

@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 DISPLAY_LABELS = {
     "available": "Available",
     "empty": "Empty",
-    "not_verified": "Not Verified",
-    "reported_pending": "Reported Empty – Awaiting Verification",
+    "not_verified": "Not verified",
+    "reported_pending": "Problem reported",
 }
 
 

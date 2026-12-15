@@ -1,6 +1,6 @@
 # AquaTrack — Campus Water Access
 
-A Flask 3.1 + SQLite + Jinja2 web application for reporting and tracking drinking-water availability and maintenance complaints at **Jain (Deemed-to-be University), Jakkasandra, Karnataka 562112**, implementing the Unit III/IV **Break Time Check (Approach B)** algorithm alongside role-based complaint workflows with before/after photo evidence.
+A Flask 3.1 + SQLite + Jinja2 web application for reporting and tracking drinking-water availability and maintenance complaints across **all 5 floors (Ground–4th)** of **JU School of Engineering and Technology** (Jain University, Jakkasandra, Karnataka 562112), with interactive college floor maps and before/after photo evidence.
 
 ## Requirements
 - **Python 3.10+**
@@ -37,16 +37,18 @@ Open `http://127.0.0.1:3000` in your browser.
 ## Roles & Portals
 - **`/` (unauthenticated):** Redirects to `/signup` for new visitors, or `/login` if `aq_has_account=1` cookie is set (including after logout).
 - **`/signup` & `/login`:** Separate Student Create Account and Sign In pages. Students sign in with their Jain University campus email (`26btrcf001@jainuniversity.ac.in`, min 10-char password).
-- **`/complaints`, `/complaints/new`, `/complaints/<id>`:** Students raise complaints (room/location dropdown grouped by floor + 1–3 before photos) and track status + staff after-photos.
+- **`/floors` (Floor Map):** Default home for logged-in users. 5 floor tabs (Ground, 1st, 2nd, 3rd, 4th) with dispenser pins, zoom controls, details panel, and accessible room table.
+- **`/complaints`, `/complaints/new`, `/complaints/<id>`:** Students raise complaints (dispenser dropdown grouped by floor + 1–3 before photos, or "Dispenser not listed" suggestion) and track status + staff after-photos.
 - **`/admin/login`:** Separate Staff & Management login portal using 10-digit Indian mobile number + password, routing by role:
   - **`ground_staff` (`/admin/ground`):** View assigned complaints only, mark in progress, upload 1–3 after-photos (`completed_pending_review`).
-  - **`manager` (`/admin/manager`, `/staff.html`):** View all complaints (filter by status/station/date), assign ground staff, approve/reject completion, manage water points, export CSV.
+  - **`manager` (`/admin/manager`, `/admin/dispensers`):** View all complaints (filter by floor/room/status/date), assign ground staff, approve/reject completion, manage dispensers & pin positions, export CSV.
   - **`admin` (`/admin/users` + manager/ground access):** Create/disable `ground_staff`, `manager`, and `admin` accounts.
 
 ## Commands
 - `python scripts/create_user.py --role admin` — Create the first admin interactively (password prompted via `getpass`).
-- `python scripts/seed_stations.py` — Seed the 9 de-duplicated survey water points (`Water Point S1`..`S9`, S6/S7 merged).
-- `python -m unittest discover -s tests -v` — Run all 23 unit, security, and end-to-end tests.
+- `python scripts/seed_stations.py` — Seed the 10 survey dispensers (`A-007`..`B-407`, `F4-UNLABELLED-1`, `UNLABELLED-1/2`) idempotently by `code`.
+- `python scripts/migrate_dispensers.py` — Back up an existing SQLite DB and migrate `water_points` → `dispensers`.
+- `python -m unittest discover -s tests -v` — Run all 12 unit, security, floor-map, migration, and end-to-end tests.
 - `pip-audit -r requirements.txt` — Check dependencies for known vulnerabilities.
 - `bandit -r cwa -ll` — Run static security analysis on `cwa/`.
 - `gitleaks detect --log-opts="--all"` — Scan git history for secrets.

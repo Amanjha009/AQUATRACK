@@ -1,104 +1,23 @@
 {% extends "base.html" %}
-{% block title %}About — Campus Water Access{% endblock %}
+{% block title %}About — AquaTrack{% endblock %}
 
 {% block content %}
-<section>
-  <h1>About This Project</h1>
-  <p class="muted">Aman Kumar Jha (<code>26BTRCF002</code>, CTIS Section A) · Faculty: Dr. B. Narmada · 25ESCS01 — Introduction to Problem Solving (IPS), FET, JAIN (Deemed-to-be University), Kanakapura Campus</p>
+<section class="page-head">
+  <h1>About AquaTrack</h1>
+  <p class="muted">All-floor drinking-water issue tracker and floor map for JU School of Engineering and Technology.</p>
 </section>
 
 <section class="card">
-  <h2>1. Unit I Observation &amp; 5-Why (Honest Stopping Point)</h2>
-  <p><strong>Entry 10 Observation (9:50 am, Friday, 3rd floor near Classroom 301):</strong> &ldquo;I went to the water point which is on the 3rd floor close to classroom 301 during a class break. There was a bucket kept near the water point which was empty.&rdquo; (Seen more than once; count not yet entered.)</p>
-  <p><strong>5-Why Analysis:</strong> Why 1 — the bucket was empty when observed. <strong>Why 2 onward — Unknown</strong> (when last filled, how much used, who refills, and how repeat cases are logged are Pending). Root cause: <strong>Unknown</strong>.</p>
-  <p><strong>Peer Conversation (<code>26BTRCF039</code>, 15 min):</strong> Confirmed the bucket is not filled regularly during breaks, forcing students to spend break time finding another drinking-water point; challenged the assumption that water is completely absent on campus since alternatives exist.</p>
-</section>
-
-<section class="card">
-  <h2>2. Unit II Problem Statement (Draft 4) &amp; Boundary</h2>
-  <p>First year CTIS students who use the third floor water point near classroom 301 during schedule breaks find the bucket empty and cannot draw water from that point at that time. As no water cooler was seen immediately beside classroom 301, a student in this situation may spend part of the break checking or reaching another source. This may reduce the time available before the next class; the actual delay and number of affected students have not been measured.</p>
-  <p><strong>Affected:</strong> First-year CTIS students (Section A and nearby classes) in or near Classroom 301 on the third floor during scheduled breaks.</p>
-  <p><strong>Boundary:</strong> This app does NOT cover the cause of the empty bucket, refill schedules, staff responsibility, water quality or potability, official drinking-water approval, or all other water points or facilities elsewhere on campus.</p>
-</section>
-
-<section class="card">
-  <h2>3. Remaining Assumptions</h2>
+  <h2>What AquaTrack Does</h2>
   <ul>
-    <li>The bucket is intended as a drinking-water source (Pending confirmation with the responsible campus authority).</li>
-    <li>Other first-year CTIS students experience the same difficulty (Pending further field checks).</li>
-    <li>A short break limits the time available to find another source (Pending stopwatch walk/return times).</li>
-    <li>The empty-bucket observation is part of a recurring condition (Pending repeated logged checks).</li>
+    <li><strong>Floor Maps (`/floors`):</strong> View drinking-water dispensers across Ground, 1st, 2nd, 3rd, and 4th floors with live status indicators and accessible room tables.</li>
+    <li><strong>Student Complaints (`/complaints`):</strong> Report empty, leaking, contaminated, or broken dispensers with 1–3 EXIF-stripped photos and track repairs from open to resolved.</li>
+    <li><strong>Staff &amp; Management Workflow:</strong> Managers assign complaints to ground staff, who upload completion-proof photos before managers approve resolution.</li>
   </ul>
 </section>
 
 <section class="card">
-  <h2>4. Unit III/IV Algorithm — Approach B (Round 2 Pseudocode)</h2>
-  <p>Scans verified alternatives, selects the shortest verified round trip (<code>T = W1 + C + W2</code>), and compares it with remaining break minutes <code>R</code>.</p>
-  <pre class="pseudocode">BEGIN
-  INPUT B, R, candidate_list
-  IF B = Present THEN OUTPUT "Bucket recorded Present"; STOP
-  IF B = Unknown THEN OUTPUT "Bucket status unknown"; STOP
-  best = NONE
-  FOR each candidate:
-    IF available = yes AND access = yes AND time &gt;= 0 THEN
-      IF best = NONE OR time &lt; best.time THEN best = candidate
-      END IF
-    END IF
-  END FOR
-  IF best = NONE THEN OUTPUT "No verified alternative"
-  ELSE IF best.time &lt;= R THEN OUTPUT best.name, "Fits"
-  ELSE OUTPUT best.name, "Exceeds"
-  END IF
-END</pre>
-</section>
-
-<section class="card">
-  <h2>5. Five-Case Test Summary (SDD Section 6)</h2>
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>Case</th><th>Inputs</th><th>Expected Output</th><th>Status</th></tr></thead>
-      <tbody>
-        <tr><td>Normal</td><td><code>B=Empty, R=8, A(yes,yes,10), B(yes,yes,7)</code></td><td>Select B, <strong>Fits</strong> (<code>7 &lt;= 8</code>)</td><td>PASS</td></tr>
-        <tr><td>Boundary</td><td><code>B=Empty, R=7, B(yes,yes,7)</code></td><td>Select B, <strong>Fits</strong> (<code>7 &lt;= 7</code>)</td><td>PASS</td></tr>
-        <tr><td>No-action</td><td><code>B=Empty, R=10, candidates=[]</code></td><td><strong>No verified alternative</strong></td><td>PASS</td></tr>
-        <tr><td>Edge 1</td><td><code>B=Unknown, R=10, candidates=[]</code></td><td><strong>Bucket status unknown</strong></td><td>PASS</td></tr>
-        <tr><td>Edge 2</td><td><code>B=Empty, R=6, B(yes,yes,7)</code></td><td>Select B, <strong>Exceeds</strong> (<code>7 &gt; 6</code>)</td><td>PASS</td></tr>
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<section class="card">
-  <h2>6. Known Limitations</h2>
-  <ul>
-    <li>Depends on users correctly entering availability, access, and time estimates.</li>
-    <li>Cannot discover alternative water sources on its own.</li>
-    <li>Does not test water quality or certify drinking-water approval.</li>
-    <li>&ldquo;Fits&rdquo; is only an estimate; actual walking path and time may change.</li>
-  </ul>
-</section>
-
-<section class="card">
-  <h2>7. Known-Unknown Priorities</h2>
-  <h3>Factual</h3>
-  <ul>
-    <li>F1: How many checks find the bucket empty during the stated break window — <em>Pending</em>.</li>
-    <li>F2: How long it stays empty after an empty check — <em>Pending</em>.</li>
-    <li>F3: How many students visit per break — <em>Pending</em>.</li>
-    <li>F4: What other water points exist on the same floor — <em>Pending</em>.</li>
-  </ul>
-  <h3>Experiential</h3>
-  <ul>
-    <li>E1: What students do when empty — <em>Pending</em>.</li>
-    <li>E2: How much break time they feel they lose — <em>Pending</em>.</li>
-    <li>E3: Whether they carry bottles — <em>Pending</em>.</li>
-    <li>E4: How often they personally found it empty — <em>Pending</em>.</li>
-  </ul>
-  <h3>Systemic</h3>
-  <ul>
-    <li>S1: Who is responsible — <em>Pending</em>.</li>
-    <li>S2: Whether a refill/inspection schedule exists — <em>Pending</em>.</li>
-    <li>S3: Whether the bucket is an approved drinking-water provision — <em>Pending</em>.</li>
-  </ul>
+  <h2>Location &amp; Privacy</h2>
+  <p class="small muted">Dispenser locations are identified by floor, block, room number, and surveyed coordinates. Uploaded photos have all EXIF/GPS metadata stripped automatically and are never analysed for location.</p>
 </section>
 {% endblock %}

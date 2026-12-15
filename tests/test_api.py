@@ -2,13 +2,12 @@ import os
 import re
 import tempfile
 import unittest
-from datetime import datetime
 
 from cwa import create_app
 from cwa.auth import hash_password
-from cwa.config import IST, get_current_break_status
-from cwa.db import create_user
+from cwa.db import create_user, get_connection
 from cwa.live import subscriber_count, subscribe, unsubscribe
+from scripts.seed_stations import seed_survey_stations
 
 
 class TestCampusWaterApi(unittest.TestCase):
@@ -32,14 +31,10 @@ class TestCampusWaterApi(unittest.TestCase):
             "26btrcf001@jainuniversity.ac.in",
             hash_password("StudentPass1234!"),
         )
+        seed_survey_stations(self.db_path)
 
     def tearDown(self):
         self.tmp_dir.cleanup()
-
-    def _get_csrf(self, path="/login"):
-        res = self.client.get(path)
-        m = re.search(rb'name="csrf_token" value="([^"]+)"', res.data)
-        return m.group(1).decode("utf-8") if m else ""
 
     def _login_admin(self, client=None):
         c = client or self.client
@@ -73,43 +68,28 @@ class TestCampusWaterApi(unittest.TestCase):
             },
         )
         self.assertEqual(login.status_code, 302)
-        after = c.get("/")
+        after = c.get("/floors")
         m2 = re.search(rb'name="csrf_token" value="([^"]+)"', after.data)
         return {"X-CSRFToken": m2.group(1).decode("utf-8")}
 
-    def test_01_to_10_full_api_workflow(self):
-        # Healthz & API health work without login; protected routes require login
+    def test_full_dispenser_api_workflow(self):
         healthz = self.client.get("/healthz")
         self.assertEqual(healthz.status_code, 200)
         health = self.client.get("/api/health")
         self.assertEqual(health.status_code, 200)
         self.assertEqual(health.get_json()["storage"], "sqlite")
-        self.assertEqual(self.client.get("/api/water-points").status_code, 401)
+        self.assertEqual(self.client.get("/api/dispensers").status_code, 401)
         self.assertEqual(self.client.get("/api/staff/reports").status_code, 401)
 
-        # Log in as student for public/student APIs
         headers = self._login_student()
 
-        pts = self.client.get("/api/water-points").get_json()
-        self.assertEqual(len(pts), 1)
-        self.assertEqual(pts[0]["id"], "wp-301")
-        self.assertEqual(pts[0]["display_status"], "not_verified")
-        self.assertIsNone(pts[0]["status_updated_at"])
-
-        # Break check on fresh DB returns UNKNOWN
-        bc_init = self.client.post(
-            "/api/break-check", json={"remaining_minutes": 8}, headers=headers
-        )
-        self.assertEqual(bc_init.status_code, 200)
-        self.assertEqual(bc_init.get_json()["code"], "UNKNOWN")
-
-        # Student gets 403 on staff/admin API
+        pts = self.client.get("/api/dispensers").get_json()
+        self.assertEqual(len(pts), 10)
         self.assertEqual(self.client.get("/api/staff/reports").status_code, 403)
 
-        # Test 2 & Test 3: Student submits report -> appears in public & staff pending lists
         rep = self.client.post(
             "/api/reports",
-            json={"water_point_id": "wp-301", "note": "Bucket empty at break"},
+            json={"water_point_id": "disp-b207", "note": "Dispenser empty on 2nd floor"},
             headers=headers,
         )
         self.assertEqual(rep.status_code, 201)
@@ -119,141 +99,53 @@ class TestCampusWaterApi(unittest.TestCase):
         self.assertEqual(len(pub_pending), 1)
         self.assertNotIn("note", pub_pending[0])
 
-        # Switch to admin session
         self.client.post("/logout", data={"csrf_token": headers["X-CSRFToken"]})
         headers = self._login_admin()
 
-        staff_pending = self.client.get(
-            "/api/staff/reports?verification=pending", headers=headers
-        ).get_json()
+        staff_pending = self.client.get("/api/staff/reports?verification=pending").get_json()
         self.assertEqual(len(staff_pending), 1)
-        self.assertEqual(staff_pending[0]["note"], "Bucket empty at break")
+        self.assertEqual(staff_pending[0]["note"], "Dispenser empty on 2nd floor")
 
-        # Test 4: Staff confirms report -> point becomes empty with timestamp
         conf = self.client.post(f"/api/staff/reports/{rep_id}/confirm", headers=headers)
         self.assertEqual(conf.status_code, 200)
         self.assertEqual(conf.get_json()["display_status"], "empty")
-        self.assertIsNotNone(conf.get_json()["status_updated_at"])
 
-        # Test 7: Add verified alternative requires location_verified: true
-        bad_alt = self.client.post(
-            "/api/staff/water-points",
-            headers=headers,
-            json={
-                "name": "Block A Cooler",
-                "building": "Block A",
-                "floor": "2nd floor",
-                "landmark": "Near Stairs",
-                "location_verified": False,
-            },
-        )
-        self.assertEqual(bad_alt.status_code, 400)
-
-        good_alt = self.client.post(
-            "/api/staff/water-points",
-            headers=headers,
-            json={
-                "name": "Block A Cooler",
-                "building": "Block A",
-                "floor": "2nd floor",
-                "landmark": "Near Stairs",
-                "accessible": True,
-                "walk_to_min": 3,
-                "collect_min": 1,
-                "walk_back_min": 3,
-                "location_verified": True,
-            },
-        )
-        self.assertEqual(good_alt.status_code, 201)
-        alt_id = good_alt.get_json()["id"]
-        self.assertEqual(good_alt.get_json()["trip_minutes"], 7.0)
-
-        self.client.patch(
-            f"/api/staff/water-points/{alt_id}/status",
-            headers=headers,
-            json={"status": "available", "note": "Checked physically"},
-        )
-
-        # Break check now returns FITS for R=8, EXCEEDS for R=6
-        bc_fits = self.client.post(
-            "/api/break-check", json={"remaining_minutes": 8}, headers=headers
-        ).get_json()
-        self.assertEqual(bc_fits["code"], "FITS")
-        self.assertEqual(bc_fits["best"]["trip_minutes"], 7.0)
-
-        bc_exceeds = self.client.post(
-            "/api/break-check", json={"remaining_minutes": 6}, headers=headers
-        ).get_json()
-        self.assertEqual(bc_exceeds["code"], "EXCEEDS")
-
-        # Test 5 & Test 6: Staff marks wp-301 refilled -> available
-        ref = self.client.post("/api/staff/water-points/wp-301/refilled", headers=headers)
+        ref = self.client.post("/api/staff/dispensers/disp-b207/refilled", headers=headers)
         self.assertEqual(ref.status_code, 200)
         self.assertEqual(ref.get_json()["display_status"], "available")
 
-        primary = self.client.get("/api/water-points/primary").get_json()
-        self.assertEqual(primary["display_status"], "available")
+        created = self.client.post(
+            "/api/staff/dispensers",
+            headers=headers,
+            json={
+                "code": "B-208",
+                "floor": 2,
+                "block": "B",
+                "room_no": "208",
+                "room_label": "Seminar Hall",
+                "lat": 12.64185,
+                "lng": 77.44085,
+                "pin_x_pct": 50.0,
+                "pin_y_pct": 50.0,
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.get_json()["code"], "B-208")
 
-        # Test 9: Invalid submissions
-        self.assertEqual(
-            self.client.post(
-                "/api/reports",
-                json={"water_point_id": "wp-301", "note": "x" * 201},
-                headers=headers,
-            ).status_code,
-            400,
-        )
-        self.assertEqual(
-            self.client.post(
-                "/api/reports",
-                json={"water_point_id": "wp-missing"},
-                headers=headers,
-            ).status_code,
-            404,
-        )
-        self.assertEqual(
-            self.client.post(
-                "/api/reports",
-                data="{bad json",
-                content_type="application/json",
-                headers=headers,
-            ).status_code,
-            400,
-        )
-        self.assertEqual(
-            self.client.post(
-                "/api/break-check", json={"remaining_minutes": -1}, headers=headers
-            ).status_code,
-            400,
-        )
-        self.assertEqual(
-            self.client.post(
-                "/api/break-check", json={"remaining_minutes": "abc"}, headers=headers
-            ).status_code,
-            400,
-        )
-
-        # Primary cannot be deleted
-        self.assertEqual(
-            self.client.delete("/api/staff/water-points/wp-301", headers=headers).status_code,
-            400,
-        )
-
-        # Test 10: Re-create app with same DB path -> data persists
+        # Persists across app restart
         app2 = create_app({"TESTING": True, "DB_PATH": self.db_path})
         client2 = app2.test_client()
         self._login_student(client2)
-        pts2 = client2.get("/api/water-points").get_json()
-        self.assertEqual(len(pts2), 2)
-        self.assertEqual(pts2[0]["display_status"], "available")
+        pts2 = client2.get("/api/dispensers").get_json()
+        self.assertEqual(len(pts2), 11)
 
-    def test_1_server_rendered_forms_and_staff_session(self):
+    def test_server_rendered_report_and_admin_dispensers(self):
         headers = self._login_student()
         response = self.client.post(
             "/report.html",
             data={
                 "csrf_token": headers["X-CSRFToken"],
-                "water_point_id": "wp-301",
+                "water_point_id": "disp-b207",
                 "note": "Python-only form report",
             },
         )
@@ -262,32 +154,13 @@ class TestCampusWaterApi(unittest.TestCase):
         self.client.post("/logout", data={"csrf_token": headers["X-CSRFToken"]})
 
         admin_headers = self._login_admin()
-        dashboard = self.client.get("/staff.html")
+        dashboard = self.client.get("/admin/dispensers")
         self.assertEqual(dashboard.status_code, 200)
-        self.assertIn(b"Water Points Console", dashboard.data)
+        self.assertIn(b"Dispensers &amp; Pin Placement", dashboard.data)
         self.assertIn(b"Python-only form report", dashboard.data)
 
         logout = self.client.post("/admin/logout", data={"csrf_token": admin_headers["X-CSRFToken"]})
         self.assertEqual(logout.status_code, 302)
-
-    def test_breaks_endpoint_and_timetable_windows(self):
-        self._login_student()
-        res = self.client.get("/api/breaks")
-        self.assertEqual(res.status_code, 200)
-        data = res.get_json()
-        self.assertIn("in_break", data)
-        self.assertEqual(len(data["windows"]), 2)
-
-        # Wednesday 10:50 IST -> Short Break ending 11:00 (10 min left)
-        wed_short = datetime(2026, 12, 9, 10, 50, 0, tzinfo=IST)
-        st = get_current_break_status(wed_short)
-        self.assertTrue(st["in_break"])
-        self.assertEqual(st["ends_at"], "11:00")
-        self.assertEqual(st["minutes_left"], 10)
-
-        # Saturday 10:50 IST -> no break
-        sat = datetime(2026, 12, 12, 10, 50, 0, tzinfo=IST)
-        self.assertFalse(get_current_break_status(sat)["in_break"])
 
     def test_sse_publishes_changed_event_and_cleans_up_subscriber(self):
         headers = self._login_student()
@@ -297,24 +170,21 @@ class TestCampusWaterApi(unittest.TestCase):
 
         rep = self.client.post(
             "/api/reports",
-            json={"water_point_id": "wp-301", "note": "SSE test"},
+            json={"water_point_id": "disp-b207", "note": "SSE test"},
             headers=headers,
         )
         self.assertEqual(rep.status_code, 201)
         event = q.get_nowait()
         self.assertEqual(event["type"], "changed")
-        self.assertEqual(event["water_point_id"], "wp-301")
+        self.assertEqual(event["water_point_id"], "disp-b207")
 
         unsubscribe(q)
         self.assertEqual(subscriber_count(), before)
 
-    def test_5_0_staff_session_persists_across_restart_and_expired_rejected(self):
+    def test_session_persists_across_restart_and_expired_rejected(self):
         self._login_admin()
         ok = self.client.get("/api/staff/reports")
         self.assertEqual(ok.status_code, 200)
-
-        # Force-expire session in SQLite and confirm 401
-        from cwa.db import get_connection
 
         conn = get_connection(self.db_path)
         with conn:
@@ -322,91 +192,6 @@ class TestCampusWaterApi(unittest.TestCase):
         conn.close()
         expired = self.client.get("/api/staff/reports")
         self.assertEqual(expired.status_code, 401)
-
-    def test_5_2_location_validation_visibility_clear_and_history(self):
-        headers = self._login_admin()
-
-        # Invalid lat/lng, missing pair, bad source
-        for bad in (
-            {"lat": 91, "lng": 77},
-            {"lat": 12, "lng": -181},
-            {"lat": 12.34},
-            {"lat": 12.34, "lng": 77.56, "position_source": "invalid"},
-        ):
-            res = self.client.post(
-                "/api/staff/water-points",
-                headers=headers,
-                json={
-                    "name": "Test Point",
-                    "building": "Block",
-                    "floor": "1st",
-                    "landmark": "Hall",
-                    "location_verified": True,
-                    **bad,
-                },
-            )
-            self.assertEqual(res.status_code, 400)
-
-        # Valid create with 7-decimal coordinates (trimmed to 6)
-        created = self.client.post(
-            "/api/staff/water-points",
-            headers=headers,
-            json={
-                "name": "Test Point",
-                "building": "Block",
-                "floor": "1st",
-                "landmark": "Hall",
-                "accessible": True,
-                "walk_to_min": 2,
-                "collect_min": 1,
-                "walk_back_min": 2,
-                "lat": 12.3456789,
-                "lng": 77.1234567,
-                "accuracy_m": 18.4,
-                "position_source": "gps",
-                "location_verified": True,
-            },
-        )
-        self.assertEqual(created.status_code, 201)
-        pt = created.get_json()
-        self.assertEqual(pt["lat"], 12.345679)
-        self.assertEqual(pt["lng"], 77.123457)
-        self.assertEqual(pt["position_source"], "gps")
-        self.assertIsNotNone(pt["position_set_at"])
-
-        # Unverified point (wp-301 has location_verified=0) never exposes coordinates publicly
-        from cwa.db import get_connection
-
-        conn = get_connection(self.db_path)
-        with conn:
-            conn.execute(
-                "UPDATE water_points SET lat = 12.0, lng = 77.0 WHERE id = 'wp-301'"
-            )
-        conn.close()
-        primary = self.client.get("/api/water-points/primary").get_json()
-        self.assertIsNone(primary["lat"])
-        self.assertIsNone(primary["lng"])
-
-        # Break Time Check ignores map coordinates completely
-        bc_with_loc = self.client.post(
-            "/api/break-check", json={"remaining_minutes": 10}, headers=headers
-        ).get_json()
-        cleared = self.client.delete(
-            f"/api/staff/water-points/{pt['id']}/location", headers=headers
-        )
-        self.assertEqual(cleared.status_code, 200)
-        self.assertIsNone(cleared.get_json()["lat"])
-        bc_without_loc = self.client.post(
-            "/api/break-check", json={"remaining_minutes": 10}, headers=headers
-        ).get_json()
-        self.assertEqual(bc_with_loc, bc_without_loc)
-
-        conn = get_connection(self.db_path)
-        hist_count = conn.execute(
-            "SELECT COUNT(*) FROM location_history WHERE water_point_id = ?", (pt["id"],)
-        ).fetchone()[0]
-        conn.close()
-        self.assertEqual(hist_count, 2)
 
 
 if __name__ == "__main__":

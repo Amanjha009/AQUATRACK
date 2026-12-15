@@ -6,7 +6,7 @@ from datetime import timedelta
 from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request, send_from_directory
 from flask_wtf.csrf import CSRFError
-from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
+from werkzeug.exceptions import BadRequest, HTTPException, RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .auth import get_current_user
@@ -187,6 +187,14 @@ def create_app(test_config=None):
         if os.path.exists(not_found):
             return send_from_directory(public_dir, "404.html"), 404
         return jsonify({"error": "Not found."}), 404
+
+    @app.errorhandler(HTTPException)
+    def handle_http_exception(err):
+        if err.code == 405 and request.path.startswith("/api/"):
+            return jsonify({"error": "API route not found."}), 404
+        if request.path.startswith("/api/"):
+            return jsonify({"error": err.description}), err.code
+        return render_template("error.html", code=err.code, message=err.description), err.code
 
     @app.errorhandler(Exception)
     def handle_unexpected(err):

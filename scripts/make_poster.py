@@ -6,7 +6,7 @@ import sys
 import segno
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cwa import load_env_file
+from dotenv import load_dotenv
 
 
 def get_lan_ip():
@@ -22,14 +22,14 @@ def get_lan_ip():
 
 def main():
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    load_env_file(os.path.join(base_dir, ".env"))
+    load_dotenv(os.path.join(base_dir, ".env"), override=False)
 
     port = os.environ.get("PORT") or "3000"
     site_url = (os.environ.get("SITE_URL") or "").strip().rstrip("/")
     if not site_url:
         site_url = f"http://{get_lan_ip()}:{port}"
 
-    target_url = f"{site_url}/report.html?wp=wp-301"
+    target_url = f"{site_url}/floors"
     qr = segno.make(target_url)
     svg_data_uri = qr.svg_data_uri(scale=8, dark="#123B4A", light="#FFFFFF")
 
@@ -69,8 +69,8 @@ def main():
   <main class="container">
     <section class="poster-sheet">
       <h1>Bucket empty? Scan to check status or report in 5 seconds</h1>
-      <p class="muted">Third Floor – Near Classroom 301</p>
-      <img class="poster-qr" src="{svg_data_uri}" alt="QR code to report Classroom 301 water point">
+      <p class="muted">JU School of Engineering and Technology — All Floors</p>
+      <img class="poster-qr" src="{svg_data_uri}" alt="QR code to open AquaTrack Floor Map">
       <p class="poster-url">{html.escape(target_url)}</p>
       <p class="small muted">Information only. IPS academic project, FET, Jain (Deemed-to-be University).</p>
     </section>

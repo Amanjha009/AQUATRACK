@@ -1,3 +1,5 @@
+Archived — describes the earlier Classroom 301 version.
+
 # PROJECT CONTEXT (Verbatim Source of Truth)
 
 ## MY PROBLEM (Unit II, Draft 4 / CA1)
