@@ -172,18 +172,15 @@ class TestSecurityAndComplaints(unittest.TestCase):
         self.assertEqual(signup.status_code, 302)
         tok1 = self._csrf(c_stu1, "/complaints/new")
 
-        # 2. Student 1 raises complaint with EXIF-laden JPEG and path-traversal filename
+        # 2. Student 1 raises complaint with EXIF-laden JPEG and path-traversal filename (without manual lat/lng -> uses station's stored coords)
         exif_jpg = _make_jpeg_bytes(with_exif=True)
         create_res = c_stu1.post(
             "/complaints/new",
             data={
                 "csrf_token": tok1,
-                "station_id": "wp-s1",
+                "station_id": "wp-f2207",
                 "category": "empty",
                 "description": "Water cooler is completely empty",
-                "lat": "12.642098",
-                "lng": "77.440801",
-                "accuracy_m": "8.5",
                 "photos": (io.BytesIO(exif_jpg), "../../etc/passwd.jpg"),
             },
             content_type="multipart/form-data",
@@ -194,6 +191,8 @@ class TestSecurityAndComplaints(unittest.TestCase):
 
         detail = c_stu1.get(f"/complaints/{comp_id}")
         self.assertEqual(detail.status_code, 200)
+        self.assertIn(b"12.641829", detail.data)
+        self.assertIn(b"77.440854", detail.data)
         m = re.search(rb"/media/([A-Za-z0-9_.-]+)", detail.data)
         self.assertIsNotNone(m)
         before_key = m.group(1).decode("utf-8")
@@ -258,12 +257,19 @@ class TestSecurityAndComplaints(unittest.TestCase):
         c = self.app.test_client()
         tok = self._login(c, "26btrcf001@jainuniversity.ac.in", "StudentStrong99!")
 
+        # Check room dropdown optgroups and GPS suggestion
+        form_page = c.get("/complaints/new?lat=12.641829&lng=77.440854")
+        self.assertEqual(form_page.status_code, 200)
+        self.assertIn(b'<optgroup label="2nd floor">', form_page.data)
+        self.assertIn(b"2nd floor \xe2\x80\x94 near Room 207", form_page.data)
+        self.assertIn(b"Nearest water points to you", form_page.data)
+
         # Coordinates > 300m from campus rejected
         far_res = c.post(
             "/complaints/new",
             data={
                 "csrf_token": tok,
-                "station_id": "wp-s1",
+                "station_id": "wp-f2207",
                 "category": "empty",
                 "description": "Far away coordinates test",
                 "lat": "12.9716",
@@ -280,11 +286,11 @@ class TestSecurityAndComplaints(unittest.TestCase):
             "/complaints/new",
             data={
                 "csrf_token": tok,
-                "station_id": "wp-s1",
+                "station_id": "wp-f2207",
                 "category": "empty",
                 "description": "Fake exe upload test",
-                "lat": "12.642098",
-                "lng": "77.440801",
+                "lat": "12.641829",
+                "lng": "77.440854",
                 "photos": (io.BytesIO(b"MZ\x90\x00\x03\x00\x00\x00fake_pe"), "malware.jpg"),
             },
             content_type="multipart/form-data",
@@ -311,27 +317,47 @@ class TestSecurityAndComplaints(unittest.TestCase):
             "/complaints/new",
             data={
                 "csrf_token": tok,
-                "station_id": "wp-s1",
+                "station_id": "wp-f2207",
                 "category": "empty",
                 "description": "Large phone photo upload test",
-                "lat": "12.642098",
-                "lng": "77.440801",
+                "lat": "12.641829",
+                "lng": "77.440854",
                 "photos": (io.BytesIO(raw_4mb), "phone.jpg"),
             },
             content_type="multipart/form-data",
         )
         self.assertEqual(ok_4mb.status_code, 302)
 
-        # 20 MB upload rejected with friendly HTML 413 (not raw JSON)
-        too_big = c.post(
+        # Switch to student2 so we don't hit student1's 5/hour complaint limit
+        c2 = self.app.test_client()
+        tok2 = self._login(c2, "26btrcf002@jainuniversity.ac.in", "StudentStrong99!")
+
+        # "Other / not listed" with manual campus coordinates succeeds
+        other_ok = c2.post(
             "/complaints/new",
             data={
-                "csrf_token": tok,
-                "station_id": "wp-s1",
+                "csrf_token": tok2,
+                "station_id": "__other__",
+                "category": "leakage",
+                "description": "Leakage near unlisted courtyard tap",
+                "lat": "12.642000",
+                "lng": "77.440500",
+                "photos": (io.BytesIO(_make_jpeg_bytes()), "other.jpg"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(other_ok.status_code, 302)
+
+        # 20 MB upload rejected with friendly HTML 413 (not raw JSON)
+        too_big = c2.post(
+            "/complaints/new",
+            data={
+                "csrf_token": tok2,
+                "station_id": "wp-f2207",
                 "category": "empty",
                 "description": "20 MB upload test",
-                "lat": "12.642098",
-                "lng": "77.440801",
+                "lat": "12.641829",
+                "lng": "77.440854",
                 "photos": (io.BytesIO(b"\xff\xd8\xff" + b"0" * (20 * 1024 * 1024)), "huge.jpg"),
             },
             content_type="multipart/form-data",
@@ -341,15 +367,15 @@ class TestSecurityAndComplaints(unittest.TestCase):
         self.assertIn(b"Upload is too large", too_big.data)
 
         # Wrong file type (text masquerading as .jpg) rejected
-        bad_type = c.post(
+        bad_type = c2.post(
             "/complaints/new",
             data={
-                "csrf_token": tok,
-                "station_id": "wp-s1",
+                "csrf_token": tok2,
+                "station_id": "wp-f2207",
                 "category": "empty",
                 "description": "Bad file type test",
-                "lat": "12.642098",
-                "lng": "77.440801",
+                "lat": "12.641829",
+                "lng": "77.440854",
                 "photos": (io.BytesIO(b"<html>not an image</html>"), "fake.jpg"),
             },
             content_type="multipart/form-data",
@@ -357,15 +383,15 @@ class TestSecurityAndComplaints(unittest.TestCase):
         self.assertEqual(bad_type.status_code, 400)
 
         # Oversize (> 5 MB) rejected
-        big = c.post(
+        big = c2.post(
             "/complaints/new",
             data={
-                "csrf_token": tok,
-                "station_id": "wp-s1",
+                "csrf_token": tok2,
+                "station_id": "wp-f2207",
                 "category": "empty",
                 "description": "Oversize file test",
-                "lat": "12.642098",
-                "lng": "77.440801",
+                "lat": "12.641829",
+                "lng": "77.440854",
                 "photos": (io.BytesIO(b"\xff\xd8\xff" + b"0" * (5 * 1024 * 1024 + 100)), "big.jpg"),
             },
             content_type="multipart/form-data",

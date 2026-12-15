@@ -92,7 +92,7 @@ def init_db(db_path):
                 CREATE TABLE IF NOT EXISTS complaints (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     student_id INTEGER NOT NULL REFERENCES users(id),
-                    station_id TEXT NOT NULL REFERENCES water_points(id),
+                    station_id TEXT NULL REFERENCES water_points(id),
                     category TEXT NOT NULL CHECK (category IN ('empty', 'leakage', 'contamination', 'broken_tap', 'other')),
                     description TEXT NOT NULL,
                     lat REAL NULL,
@@ -1055,12 +1055,13 @@ def reset_login_throttle(db_path, key):
 def create_complaint(db_path, student_id, station_id, category, description, lat, lng, accuracy_m, media_items):
     conn = get_connection(db_path)
     try:
-        station = conn.execute(
-            "SELECT id FROM water_points WHERE id = ? AND is_active = 1",
-            (station_id,),
-        ).fetchone()
-        if not station:
-            return None, "station_not_found"
+        if station_id is not None:
+            station = conn.execute(
+                "SELECT id FROM water_points WHERE id = ? AND is_active = 1",
+                (station_id,),
+            ).fetchone()
+            if not station:
+                return None, "station_not_found"
 
         ts = now_iso()
         with conn:
@@ -1100,11 +1101,11 @@ def get_complaint_by_id(db_path, complaint_id):
     try:
         row = conn.execute(
             """
-            SELECT c.*, w.name AS station_name,
+            SELECT c.*, COALESCE(w.name, 'Other / unlisted location') AS station_name,
                    s.name AS student_name, s.identifier AS student_identifier,
                    g.name AS assigned_name
             FROM complaints c
-            JOIN water_points w ON w.id = c.station_id
+            LEFT JOIN water_points w ON w.id = c.station_id
             JOIN users s ON s.id = c.student_id
             LEFT JOIN users g ON g.id = c.assigned_to
             WHERE c.id = ?
@@ -1147,11 +1148,11 @@ def list_complaints(db_path, student_id=None, assigned_to=None, status=None, sta
         date_like = f"{date_prefix}%" if date_prefix else None
         rows = conn.execute(
             """
-            SELECT c.*, w.name AS station_name,
+            SELECT c.*, COALESCE(w.name, 'Other / unlisted location') AS station_name,
                    s.name AS student_name, s.identifier AS student_identifier,
                    g.name AS assigned_name
             FROM complaints c
-            JOIN water_points w ON w.id = c.station_id
+            LEFT JOIN water_points w ON w.id = c.station_id
             JOIN users s ON s.id = c.student_id
             LEFT JOIN users g ON g.id = c.assigned_to
             WHERE (? IS NULL OR c.student_id = ?)
@@ -1330,5 +1331,18 @@ def purge_closed_complaint_media(db_path, upload_dir, retention_days=30):
                 conn.execute("DELETE FROM complaint_media WHERE id = ?", (r["id"],))
                 removed += 1
         return removed
+    finally:
+        conn.close()
+
+
+def confirm_water_point_verification(db_path, wp_id):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            cur = conn.execute(
+                "UPDATE water_points SET needs_verification = 0 WHERE id = ? AND is_active = 1",
+                (wp_id,),
+            )
+        return cur.rowcount > 0
     finally:
         conn.close()

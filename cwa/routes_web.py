@@ -32,6 +32,7 @@ from .config import get_current_break_status
 from .db import (
     clear_water_point_location,
     confirm_report,
+    confirm_water_point_verification,
     create_report,
     create_user,
     create_water_point,
@@ -758,6 +759,14 @@ def staff_page():
             else:
                 publish_change(wp_id)
                 success_msg = "Water point deactivated."
+
+        elif action == "confirm_verification":
+            wp_id = request.form.get("water_point_id", "")
+            if confirm_water_point_verification(db_path, wp_id):
+                publish_change(wp_id)
+                success_msg = "Confirmed water point coordinates/label."
+            else:
+                error_msg = "Water point not found."
 
         elif action == "load_demo":
             if user["role"] != "admin" or current_app.config.get("APP_ENV") == "production":

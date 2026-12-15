@@ -83,7 +83,7 @@
     <div class="points-grid">
       {% for pt in points %}
       <article class="card">
-        <h3>{{ pt.name }} {% if pt.is_demo %}<span class="tag-demo">DEMO</span>{% endif %}</h3>
+        <h3>{{ pt.name }} {% if pt.is_demo %}<span class="tag-demo">DEMO</span>{% endif %} {% if pt.needs_verification %}<span class="tag-stale">Needs verification</span>{% endif %}</h3>
         <p class="small muted">{{ pt.building }} · {{ pt.floor }} · {{ pt.landmark }}</p>
         <span class="badge badge-{{ pt.display_status }}">{{ pt.display_label }}</span>
         <p class="small muted">{{ format_ist(pt.status_updated_at) }}</p>
@@ -118,6 +118,15 @@
             </select>
             <button type="submit" class="btn btn-secondary">Save</button>
           </form>
+
+          {% if pt.needs_verification %}
+          <form method="post" action="/staff.html">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="confirm_verification">
+            <input type="hidden" name="water_point_id" value="{{ pt.id }}">
+            <button type="submit" class="btn btn-secondary">Confirm verification</button>
+          </form>
+          {% endif %}
 
           {% if not pt.is_primary %}
           <form method="post" action="/staff.html">

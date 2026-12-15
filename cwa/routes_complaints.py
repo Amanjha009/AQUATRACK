@@ -35,6 +35,38 @@ complaints_bp = Blueprint("complaints", __name__)
 
 ALLOWED_CATEGORIES = ("empty", "leakage", "contamination", "broken_tap", "other")
 
+_FLOOR_ORDER = [
+    ("Ground", "Ground floor"),
+    ("1st", "1st floor"),
+    ("2nd", "2nd floor"),
+    ("3rd", "3rd floor"),
+    ("4th", "4th floor"),
+    ("Other", "Other / Unlabelled"),
+]
+
+
+def _group_points_by_floor(points):
+    buckets = {k: [] for k, _ in _FLOOR_ORDER}
+    for pt in points:
+        fl = str(pt.get("floor") or "").strip().lower()
+        if "ground" in fl or fl == "0":
+            buckets["Ground"].append(pt)
+        elif fl.startswith("1"):
+            buckets["1st"].append(pt)
+        elif fl.startswith("2"):
+            buckets["2nd"].append(pt)
+        elif fl.startswith("3"):
+            buckets["3rd"].append(pt)
+        elif fl.startswith("4"):
+            buckets["4th"].append(pt)
+        else:
+            buckets["Other"].append(pt)
+    return [
+        {"label": label, "points": buckets[key]}
+        for key, label in _FLOOR_ORDER
+        if buckets[key]
+    ]
+
 
 def _can_view_complaint(user, comp):
     if user["role"] in ("manager", "admin"):
@@ -72,17 +104,23 @@ def complaint_new():
     db_path = current_app.config["DB_PATH"]
     user = get_current_user()
     points = list_active_water_points(db_path)
+    floor_groups = _group_points_by_floor(points)
     error_msg = None
 
     raw_lat = request.values.get("lat", "").strip()
     raw_lng = request.values.get("lng", "").strip()
     raw_acc = request.values.get("accuracy_m", "").strip()
+    selected_station = request.values.get("station_id", "").strip()
+    selected_category = request.values.get("category", "empty").strip()
+    desc_val = request.values.get("description", "")
 
     suggested = []
     if raw_lat and raw_lng:
         coords_ok, coord_err = validate_campus_coordinates(raw_lat, raw_lng, raw_acc)
         if coords_ok:
             suggested = nearest_stations(coords_ok["lat"], coords_ok["lng"], points, limit=3)
+            if not selected_station and suggested and request.method == "GET":
+                selected_station = suggested[0]["id"]
         elif request.method == "GET":
             error_msg = coord_err
 
@@ -90,9 +128,14 @@ def complaint_new():
         station_id = clean_str(request.form.get("station_id")) or ""
         category = clean_str(request.form.get("category")) or ""
         description = clean_str(request.form.get("description")) or ""
+        selected_station = station_id
+        selected_category = category
+        desc_val = description
 
-        station = next((p for p in points if p["id"] == station_id), None)
-        if not station:
+        is_other = station_id == "__other__"
+        station = None if is_other else next((p for p in points if p["id"] == station_id), None)
+
+        if not is_other and not station:
             error_msg = "Please select a valid water station."
         elif category not in ALLOWED_CATEGORIES:
             error_msg = "Please select a valid complaint category."
@@ -101,12 +144,12 @@ def complaint_new():
         else:
             if raw_lat or raw_lng:
                 coords, coord_err = validate_campus_coordinates(raw_lat, raw_lng, raw_acc)
-            elif station.get("lat") is not None and station.get("lng") is not None:
+            elif station and station.get("lat") is not None and station.get("lng") is not None:
                 coords, coord_err = validate_campus_coordinates(
                     station["lat"], station["lng"], station.get("accuracy_m")
                 )
             else:
-                coords, coord_err = None, "Provide campus coordinates or select a located station."
+                coords, coord_err = None, "Enter campus coordinates or choose a listed water point."
 
             if coord_err:
                 error_msg = coord_err
@@ -123,7 +166,7 @@ def complaint_new():
                     comp, db_err = create_complaint(
                         db_path,
                         user["id"],
-                        station_id,
+                        None if is_other else station_id,
                         category,
                         description,
                         coords["lat"],
@@ -140,7 +183,11 @@ def complaint_new():
             "complaint_new.html",
             active_page="complaints",
             points=points,
+            floor_groups=floor_groups,
             suggested=suggested,
+            selected_station=selected_station,
+            selected_category=selected_category,
+            desc_val=desc_val,
             lat=raw_lat,
             lng=raw_lng,
             accuracy_m=raw_acc,
@@ -151,7 +198,11 @@ def complaint_new():
         "complaint_new.html",
         active_page="complaints",
         points=points,
+        floor_groups=floor_groups,
         suggested=suggested,
+        selected_station=selected_station,
+        selected_category=selected_category,
+        desc_val=desc_val,
         lat=raw_lat,
         lng=raw_lng,
         accuracy_m=raw_acc,
