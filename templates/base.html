@@ -50,7 +50,8 @@
             </form>
           {% endif %}
         {% else %}
-          <a href="/login" {% if active_page == 'login' %}aria-current="page"{% endif %}>Student Login</a>
+          <a href="/signup" {% if active_page == 'signup' %}aria-current="page"{% endif %}>Create Account</a>
+          <a href="/login" {% if active_page == 'login' %}aria-current="page"{% endif %}>Sign In</a>
           <a href="/admin/login">Staff Portal</a>
         {% endif %}
       </nav>

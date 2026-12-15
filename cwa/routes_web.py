@@ -13,6 +13,7 @@ from flask import (
 )
 
 from .auth import (
+    HAS_ACCOUNT_COOKIE,
     clear_login_throttle,
     get_current_user,
     hash_password,
@@ -22,6 +23,7 @@ from .auth import (
     logout_user,
     record_failed_login,
     role_required,
+    set_has_account_cookie,
     validate_password_strength,
     verify_password,
 )
@@ -36,6 +38,7 @@ from .db import (
     dismiss_report,
     get_primary_water_point,
     get_user_by_identifier,
+    get_user_by_phone,
     list_active_water_points,
     list_complaints,
     list_history,
@@ -54,6 +57,10 @@ from .live import publish_change
 from .validate import (
     RateLimiter,
     clean_str,
+    is_safe_next_url,
+    mask_phone,
+    normalize_staff_phone,
+    normalize_student_email,
     parse_positive_int,
     sanitize_csv_cell,
     validate_report,
@@ -104,6 +111,67 @@ def _redirect_for_role(role):
     return redirect(url_for("web.home"))
 
 
+@web_bp.route("/signup", methods=["GET", "POST"])
+@limiter.limit("10 per hour", methods=["POST"])
+def signup_page():
+    user = get_current_user()
+    if user:
+        return _redirect_for_role(user["role"])
+
+    db_path = current_app.config["DB_PATH"]
+    signup_error = None
+    name_val = ""
+    email_val = ""
+
+    if request.method == "POST":
+        name_val = clean_str(request.form.get("name")) or ""
+        raw_email = request.form.get("identifier", "")
+        email_val = str(raw_email or "").strip().lower()
+        password = request.form.get("password", "")
+        confirm_pw = request.form.get("confirm_password", "")
+        consent = request.form.get("privacy_consent") == "on"
+
+        norm_email, email_err = normalize_student_email(raw_email)
+        if not name_val or len(name_val) < 2 or len(name_val) > 80:
+            signup_error = "Name must be between 2 and 80 characters."
+        elif email_err:
+            signup_error = email_err
+        elif not consent:
+            signup_error = "Please acknowledge the privacy notice to create an account."
+        elif password != confirm_pw:
+            signup_error = "Passwords do not match."
+        else:
+            pw_err = validate_password_strength(password)
+            if pw_err:
+                signup_error = pw_err
+            else:
+                created, db_err = create_user(
+                    db_path, "student", name_val, norm_email, hash_password(password)
+                )
+                if db_err == "duplicate":
+                    signup_error = "An account with that campus email already exists."
+                else:
+                    login_user(db_path, created)
+                    resp = redirect(url_for("web.home"))
+                    return set_has_account_cookie(resp)
+
+        return render_template(
+            "signup.html",
+            active_page="signup",
+            signup_error=signup_error,
+            name_val=name_val,
+            email_val=email_val,
+        ), 400
+
+    return render_template(
+        "signup.html",
+        active_page="signup",
+        signup_error=signup_error,
+        name_val=name_val,
+        email_val=email_val,
+    )
+
+
 @web_bp.route("/login", methods=["GET", "POST"])
 @limiter.limit("10 per 10 minutes", methods=["POST"])
 def login_page():
@@ -113,88 +181,67 @@ def login_page():
 
     db_path = current_app.config["DB_PATH"]
     error_msg = None
-    signup_error = None
-    mode = request.args.get("mode", "login")
-    if request.method == "POST":
-        action = request.form.get("action", "login")
-        if action == "signup":
-            mode = "signup"
-            name = clean_str(request.form.get("name"))
-            identifier = clean_str(request.form.get("identifier"))
-            password = request.form.get("password", "")
-            confirm_pw = request.form.get("confirm_password", "")
-            consent = request.form.get("privacy_consent") == "on"
+    email_val = ""
+    next_url = request.values.get("next", "")
 
-            if not name or len(name) < 2 or len(name) > 80:
-                signup_error = "Name must be between 2 and 80 characters."
-            elif not identifier or len(identifier) < 3 or len(identifier) > 80:
-                signup_error = "Roll number or email must be between 3 and 80 characters."
-            elif not consent:
-                signup_error = "Please acknowledge the privacy notice to create an account."
-            elif password != confirm_pw:
-                signup_error = "Passwords do not match."
-            else:
-                pw_err = validate_password_strength(password)
-                if pw_err:
-                    signup_error = pw_err
-                else:
-                    created, db_err = create_user(
-                        db_path, "student", name, identifier, hash_password(password)
-                    )
-                    if db_err == "duplicate":
-                        signup_error = "An account with that roll number or email already exists."
-                    else:
-                        login_user(db_path, created)
-                        return redirect(url_for("web.home"))
+    if request.method == "POST":
+        raw_email = request.form.get("identifier", "")
+        email_val = str(raw_email or "").strip().lower()
+        password = request.form.get("password", "")
+        ip = request.remote_addr or "local"
+
+        norm_email, email_err = normalize_student_email(raw_email)
+        throttle_key = norm_email or email_val
+        throttled, wait_s = is_login_throttled(db_path, ip, throttle_key)
+        if throttled:
+            error_msg = f"Too many failed attempts. Try again in {wait_s} seconds."
             return render_template(
                 "login.html",
                 active_page="login",
-                mode=mode,
                 error_msg=error_msg,
-                signup_error=signup_error,
+                email_val=email_val,
+                next_url=next_url,
+            ), 429
+
+        if email_err:
+            record_failed_login(db_path, ip, throttle_key)
+            return render_template(
+                "login.html",
+                active_page="login",
+                error_msg=email_err,
+                email_val=email_val,
+                next_url=next_url,
             ), 400
-        else:
-            identifier = clean_str(request.form.get("identifier")) or ""
-            password = request.form.get("password", "")
-            ip = request.remote_addr or "local"
-            throttled, wait_s = is_login_throttled(db_path, ip, identifier)
-            if throttled:
-                error_msg = f"Too many failed attempts. Try again in {wait_s} seconds."
-                return render_template(
-                    "login.html",
-                    active_page="login",
-                    mode="login",
-                    error_msg=error_msg,
-                    signup_error=signup_error,
-                ), 429
 
-            found = get_user_by_identifier(db_path, identifier)
-            if (
-                not found
-                or not found["is_active"]
-                or found["role"] != "student"
-                or not verify_password(found["password_hash"], password)
-            ):
-                record_failed_login(db_path, ip, identifier)
-                error_msg = "Invalid credentials."
-                return render_template(
-                    "login.html",
-                    active_page="login",
-                    mode="login",
-                    error_msg=error_msg,
-                    signup_error=signup_error,
-                ), 401
+        found = get_user_by_identifier(db_path, norm_email)
+        if (
+            not found
+            or not found["is_active"]
+            or found["role"] != "student"
+            or not verify_password(found["password_hash"], password)
+        ):
+            record_failed_login(db_path, ip, norm_email)
+            error_msg = "Invalid credentials."
+            return render_template(
+                "login.html",
+                active_page="login",
+                error_msg=error_msg,
+                email_val=email_val,
+                next_url=next_url,
+            ), 401
 
-            clear_login_throttle(db_path, ip, identifier)
-            login_user(db_path, found)
-            return redirect(url_for("web.home"))
+        clear_login_throttle(db_path, ip, norm_email)
+        login_user(db_path, found)
+        dest = next_url if is_safe_next_url(next_url) else url_for("web.home")
+        resp = redirect(dest)
+        return set_has_account_cookie(resp)
 
     return render_template(
         "login.html",
         active_page="login",
-        mode=mode,
         error_msg=error_msg,
-        signup_error=signup_error,
+        email_val=email_val,
+        next_url=next_url,
     )
 
 
@@ -202,7 +249,8 @@ def login_page():
 @login_required
 def logout_page():
     logout_user(current_app.config["DB_PATH"])
-    return redirect(url_for("web.login_page"))
+    resp = redirect(url_for("web.login_page"))
+    return set_has_account_cookie(resp)
 
 
 @web_bp.route("/admin/login", methods=["GET", "POST"])
@@ -216,31 +264,45 @@ def admin_login():
 
     db_path = current_app.config["DB_PATH"]
     error_msg = None
+    phone_val = ""
     if request.method == "POST":
-        identifier = clean_str(request.form.get("identifier")) or ""
+        raw_phone = request.form.get("phone", "")
+        phone_val = str(raw_phone or "").strip()
         password = request.form.get("password", "")
         ip = request.remote_addr or "local"
-        throttled, wait_s = is_login_throttled(db_path, ip, identifier)
+        norm_phone, phone_err = normalize_staff_phone(raw_phone)
+        throttle_key = norm_phone or phone_val
+
+        throttled, wait_s = is_login_throttled(db_path, ip, throttle_key)
         if throttled:
             error_msg = f"Too many failed attempts. Try again in {wait_s} seconds."
-            return render_template("admin_login.html", active_page="", error_msg=error_msg), 429
+            return render_template("admin_login.html", active_page="", error_msg=error_msg, phone_val=phone_val), 429
 
-        found = get_user_by_identifier(db_path, identifier)
+        if phone_err:
+            record_failed_login(db_path, ip, throttle_key)
+            return render_template(
+                "admin_login.html",
+                active_page="",
+                error_msg="Invalid phone number or password.",
+                phone_val=phone_val,
+            ), 401
+
+        found = get_user_by_phone(db_path, norm_phone) or get_user_by_identifier(db_path, norm_phone)
         if (
             not found
             or not found["is_active"]
             or found["role"] not in ("ground_staff", "manager", "admin")
             or not verify_password(found["password_hash"], password)
         ):
-            record_failed_login(db_path, ip, identifier)
-            error_msg = "Invalid credentials."
-            return render_template("admin_login.html", active_page="", error_msg=error_msg), 401
+            record_failed_login(db_path, ip, norm_phone)
+            error_msg = "Invalid phone number or password."
+            return render_template("admin_login.html", active_page="", error_msg=error_msg, phone_val=phone_val), 401
 
-        clear_login_throttle(db_path, ip, identifier)
+        clear_login_throttle(db_path, ip, norm_phone)
         login_user(db_path, found)
         return _redirect_for_role(found["role"])
 
-    return render_template("admin_login.html", active_page="", error_msg=error_msg)
+    return render_template("admin_login.html", active_page="", error_msg=error_msg, phone_val=phone_val)
 
 
 @web_bp.post("/admin/logout")
@@ -313,25 +375,26 @@ def admin_users():
         action = request.form.get("action", "")
         if action == "create_user":
             name = clean_str(request.form.get("name"))
-            identifier = clean_str(request.form.get("identifier"))
+            raw_phone = request.form.get("phone", "")
             role = clean_str(request.form.get("role"))
             password = request.form.get("password", "")
+            norm_phone, phone_err = normalize_staff_phone(raw_phone)
             if role not in ("ground_staff", "manager", "admin"):
                 error_msg = "Role must be ground_staff, manager, or admin."
             elif not name or len(name) < 2 or len(name) > 80:
                 error_msg = "Name must be between 2 and 80 characters."
-            elif not identifier or len(identifier) < 3 or len(identifier) > 80:
-                error_msg = "Identifier must be between 3 and 80 characters."
+            elif phone_err:
+                error_msg = phone_err
             else:
                 pw_err = validate_password_strength(password)
                 if pw_err:
                     error_msg = pw_err
                 else:
                     created, db_err = create_user(
-                        db_path, role, name, identifier, hash_password(password)
+                        db_path, role, name, norm_phone, hash_password(password), phone=norm_phone
                     )
                     if db_err == "duplicate":
-                        error_msg = "A user with that identifier already exists."
+                        error_msg = "A user with that phone number already exists."
                     else:
                         success_msg = f"Created {role} account for {created['name']}."
         elif action == "toggle_active":
@@ -363,15 +426,11 @@ def admin_users():
 def home():
     user = get_current_user()
     if not user:
-        if request.method == "POST":
+        if request.cookies.get(HAS_ACCOUNT_COOKIE) == "1":
             return redirect(url_for("web.login_page"))
-        return render_template(
-            "login.html",
-            active_page="login",
-            mode="login",
-            error_msg=None,
-            signup_error=None,
-        )
+        return redirect(url_for("web.signup_page"))
+    if user["role"] != "student":
+        return _redirect_for_role(user["role"])
     db_path = current_app.config["DB_PATH"]
     primary = get_primary_water_point(db_path)
     breaks_info = get_current_break_status()

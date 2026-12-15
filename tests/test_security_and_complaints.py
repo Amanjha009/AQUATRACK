@@ -43,22 +43,22 @@ class TestSecurityAndComplaints(unittest.TestCase):
         self.client = self.app.test_client()
 
         self.admin, _ = create_user(
-            self.db_path, "admin", "Admin User", "admin@jain.edu", hash_password("AdminStrong99!")
+            self.db_path, "admin", "Admin User", "+919876543200", hash_password("AdminStrong99!"), phone="+919876543200"
         )
         self.manager, _ = create_user(
-            self.db_path, "manager", "Manager User", "mgr@jain.edu", hash_password("ManagerStrong99!")
+            self.db_path, "manager", "Manager User", "+919876543201", hash_password("ManagerStrong99!"), phone="+919876543201"
         )
         self.ground1, _ = create_user(
-            self.db_path, "ground_staff", "Ground One", "ground1", hash_password("GroundStrong99!")
+            self.db_path, "ground_staff", "Ground One", "+919876543202", hash_password("GroundStrong99!"), phone="+919876543202"
         )
         self.ground2, _ = create_user(
-            self.db_path, "ground_staff", "Ground Two", "ground2", hash_password("GroundStrong99!")
+            self.db_path, "ground_staff", "Ground Two", "+919876543203", hash_password("GroundStrong99!"), phone="+919876543203"
         )
         self.student1, _ = create_user(
-            self.db_path, "student", "Student One", "stu001", hash_password("StudentStrong99!")
+            self.db_path, "student", "Student One", "26btrcf001@jainuniversity.ac.in", hash_password("StudentStrong99!")
         )
         self.student2, _ = create_user(
-            self.db_path, "student", "Student Two", "stu002", hash_password("StudentStrong99!")
+            self.db_path, "student", "Student Two", "26btrcf002@jainuniversity.ac.in", hash_password("StudentStrong99!")
         )
         seed_survey_stations(self.db_path)
 
@@ -73,38 +73,51 @@ class TestSecurityAndComplaints(unittest.TestCase):
     def _login(self, client, identifier, password, admin_portal=False):
         path = "/admin/login" if admin_portal else "/login"
         tok = self._csrf(client, path)
-        data = {"csrf_token": tok, "identifier": identifier, "password": password}
-        if not admin_portal:
-            data["action"] = "login"
+        if admin_portal:
+            data = {"csrf_token": tok, "phone": identifier, "password": password}
+        else:
+            data = {"csrf_token": tok, "identifier": identifier, "password": password}
         res = client.post(path, data=data)
         self.assertEqual(res.status_code, 302)
         after_path = "/admin/ground" if admin_portal else "/"
         return self._csrf(client, after_path)
 
     def test_role_isolation_and_home_gate(self):
-        # Unauthenticated home shows Student Login gate
+        # Unauthenticated home redirects to /signup for new visitor (no aq_has_account cookie)
         home = self.client.get("/")
-        self.assertEqual(home.status_code, 200)
-        self.assertIn(b"Student Sign In", home.data)
+        self.assertEqual(home.status_code, 302)
+        self.assertIn("/signup", home.headers["Location"])
+        signup_page = self.client.get("/signup")
+        self.assertEqual(signup_page.status_code, 200)
+        self.assertIn(b"Create your student account", signup_page.data)
+        self.assertNotIn(b"Student Sign In", signup_page.data)
         self.assertEqual(self.client.get("/healthz").status_code, 200)
         self.assertEqual(self.client.get("/complaints").status_code, 302)
 
         # Student gets 403 on all /admin/* routes
         c_stu = self.app.test_client()
-        self._login(c_stu, "stu001", "StudentStrong99!")
+        stu_tok = self._login(c_stu, "26btrcf001@jainuniversity.ac.in", "StudentStrong99!")
         for admin_path in ("/admin/login", "/admin/ground", "/admin/manager", "/admin/users", "/staff.html"):
             self.assertEqual(c_stu.get(admin_path).status_code, 403, f"Expected 403 on {admin_path}")
 
+        # Logout redirects to /login and sets aq_has_account=1 so / also goes to /login
+        out = c_stu.post("/logout", data={"csrf_token": stu_tok})
+        self.assertEqual(out.status_code, 302)
+        self.assertIn("/login", out.headers["Location"])
+        home_after_logout = c_stu.get("/")
+        self.assertEqual(home_after_logout.status_code, 302)
+        self.assertIn("/login", home_after_logout.headers["Location"])
+
         # Ground staff gets 403 on manager and admin routes
         c_gnd = self.app.test_client()
-        self._login(c_gnd, "ground1", "GroundStrong99!", admin_portal=True)
+        self._login(c_gnd, "9876543202", "GroundStrong99!", admin_portal=True)
         self.assertEqual(c_gnd.get("/admin/ground").status_code, 200)
         self.assertEqual(c_gnd.get("/admin/manager").status_code, 403)
         self.assertEqual(c_gnd.get("/admin/users").status_code, 403)
 
         # Manager gets 403 on admin-only /admin/users and reset_clean
         c_mgr = self.app.test_client()
-        mgr_tok = self._login(c_mgr, "mgr@jain.edu", "ManagerStrong99!", admin_portal=True)
+        mgr_tok = self._login(c_mgr, "+919876543201", "ManagerStrong99!", admin_portal=True)
         self.assertEqual(c_mgr.get("/admin/manager").status_code, 200)
         self.assertEqual(c_mgr.get("/admin/users").status_code, 403)
         self.assertEqual(
@@ -114,13 +127,13 @@ class TestSecurityAndComplaints(unittest.TestCase):
 
     def test_csrf_rejection(self):
         c = self.app.test_client()
-        self._login(c, "stu001", "StudentStrong99!")
+        self._login(c, "26btrcf001@jainuniversity.ac.in", "StudentStrong99!")
         res = c.post("/report.html", data={"water_point_id": "wp-301", "note": "No CSRF"})
         self.assertEqual(res.status_code, 400)
 
     def test_password_hashing_and_login_lockout(self):
         conn = get_connection(self.db_path)
-        row = conn.execute("SELECT password_hash FROM users WHERE identifier = 'stu001'").fetchone()
+        row = conn.execute("SELECT password_hash FROM users WHERE identifier = '26btrcf001@jainuniversity.ac.in'").fetchone()
         conn.close()
         self.assertTrue(row["password_hash"].startswith("$argon2id$"))
         self.assertNotIn("StudentStrong99!", row["password_hash"])
@@ -131,27 +144,26 @@ class TestSecurityAndComplaints(unittest.TestCase):
         for i in range(5):
             r = c.post(
                 "/login",
-                data={"csrf_token": tok, "action": "login", "identifier": "stu001", "password": f"WrongPass{i}!!"},
+                data={"csrf_token": tok, "identifier": "26btrcf001@jainuniversity.ac.in", "password": f"WrongPass{i}!!"},
             )
             self.assertEqual(r.status_code, 401)
             self.assertIn(b"Invalid credentials", r.data)
         locked = c.post(
             "/login",
-            data={"csrf_token": tok, "action": "login", "identifier": "stu001", "password": "StudentStrong99!"},
+            data={"csrf_token": tok, "identifier": "26btrcf001@jainuniversity.ac.in", "password": "StudentStrong99!"},
         )
         self.assertEqual(locked.status_code, 429)
 
     def test_full_complaint_e2e_idor_and_exif_stripping(self):
-        # 1. Student 1 signs up via /login
+        # 1. Student 1 signs up via /signup
         c_stu1 = self.app.test_client()
-        tok1 = self._csrf(c_stu1, "/login")
+        tok1 = self._csrf(c_stu1, "/signup")
         signup = c_stu1.post(
-            "/login",
+            "/signup",
             data={
                 "csrf_token": tok1,
-                "action": "signup",
                 "name": "New Student",
-                "identifier": "newstu99",
+                "identifier": "26btrcf099@jainuniversity.ac.in",
                 "password": "NewStudentPass99!",
                 "confirm_password": "NewStudentPass99!",
                 "privacy_consent": "on",
@@ -196,13 +208,13 @@ class TestSecurityAndComplaints(unittest.TestCase):
 
         # 3. IDOR: Student 2 gets 403 on Student 1's complaint and media
         c_stu2 = self.app.test_client()
-        self._login(c_stu2, "stu002", "StudentStrong99!")
+        self._login(c_stu2, "26btrcf002@jainuniversity.ac.in", "StudentStrong99!")
         self.assertEqual(c_stu2.get(f"/complaints/{comp_id}").status_code, 403)
         self.assertEqual(c_stu2.get(f"/media/{before_key}").status_code, 403)
 
         # 4. Manager assigns to ground1
         c_mgr = self.app.test_client()
-        mgr_tok = self._login(c_mgr, "mgr@jain.edu", "ManagerStrong99!", admin_portal=True)
+        mgr_tok = self._login(c_mgr, "9876543201", "ManagerStrong99!", admin_portal=True)
         assign_res = c_mgr.post(
             f"/complaints/{comp_id}/assign",
             data={"csrf_token": mgr_tok, "ground_staff_id": str(self.ground1["id"]), "note": "Please refill"},
@@ -211,12 +223,12 @@ class TestSecurityAndComplaints(unittest.TestCase):
 
         # Ground2 (not assigned) gets 403
         c_gnd2 = self.app.test_client()
-        self._login(c_gnd2, "ground2", "GroundStrong99!", admin_portal=True)
+        self._login(c_gnd2, "9876543203", "GroundStrong99!", admin_portal=True)
         self.assertEqual(c_gnd2.get(f"/complaints/{comp_id}").status_code, 403)
 
         # 5. Ground1 uploads after-photo -> completed_pending_review
         c_gnd1 = self.app.test_client()
-        gnd_tok = self._login(c_gnd1, "ground1", "GroundStrong99!", admin_portal=True)
+        gnd_tok = self._login(c_gnd1, "9876543202", "GroundStrong99!", admin_portal=True)
         after_jpg = _make_jpeg_bytes(with_exif=False)
         comp_res = c_gnd1.post(
             f"/complaints/{comp_id}/complete",
@@ -244,7 +256,7 @@ class TestSecurityAndComplaints(unittest.TestCase):
 
     def test_upload_rejections_and_geofence(self):
         c = self.app.test_client()
-        tok = self._login(c, "stu001", "StudentStrong99!")
+        tok = self._login(c, "26btrcf001@jainuniversity.ac.in", "StudentStrong99!")
 
         # Coordinates > 300m from campus rejected
         far_res = c.post(

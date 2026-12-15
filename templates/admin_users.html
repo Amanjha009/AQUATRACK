@@ -25,8 +25,8 @@
         <input id="u-name" name="name" type="text" required minlength="2" maxlength="80">
       </div>
       <div class="form-group">
-        <label for="u-id">Staff ID or email</label>
-        <input id="u-id" name="identifier" type="text" required minlength="3" maxlength="80">
+        <label for="u-phone">Mobile number (10-digit Indian)</label>
+        <input id="u-phone" name="phone" type="tel" required maxlength="20" placeholder="9876543210 or +919876543210">
       </div>
       <div class="form-group">
         <label for="u-role">Role</label>
@@ -53,7 +53,7 @@
         <tr>
           <th>ID</th>
           <th>Name</th>
-          <th>Identifier</th>
+          <th>Email / Phone</th>
           <th>Role</th>
           <th>Status</th>
           <th>Last Login</th>
@@ -65,7 +65,7 @@
           <tr>
             <td>{{ u.id }}</td>
             <td>{{ u.name }}</td>
-            <td>{{ u.identifier }}</td>
+            <td>{{ u.phone or u.identifier }}</td>
             <td>{{ u.role }}</td>
             <td>{{ 'Active' if u.is_active else 'Disabled' }}</td>
             <td>{{ format_ist(u.last_login_at) }}</td>

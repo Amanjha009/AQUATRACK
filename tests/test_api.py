@@ -21,14 +21,15 @@ class TestCampusWaterApi(unittest.TestCase):
             self.db_path,
             "admin",
             "Test Admin",
-            "admin@test.edu",
+            "+919876543210",
             hash_password("AdminPass1234!"),
+            phone="+919876543210",
         )
         create_user(
             self.db_path,
             "student",
             "Test Student",
-            "student01",
+            "26btrcf001@jainuniversity.ac.in",
             hash_password("StudentPass1234!"),
         )
 
@@ -49,7 +50,7 @@ class TestCampusWaterApi(unittest.TestCase):
             "/admin/login",
             data={
                 "csrf_token": tok,
-                "identifier": "admin@test.edu",
+                "phone": "9876543210",
                 "password": "AdminPass1234!",
             },
         )
@@ -67,8 +68,7 @@ class TestCampusWaterApi(unittest.TestCase):
             "/login",
             data={
                 "csrf_token": tok,
-                "action": "login",
-                "identifier": "student01",
+                "identifier": "26btrcf001@jainuniversity.ac.in",
                 "password": "StudentPass1234!",
             },
         )

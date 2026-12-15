@@ -19,6 +19,19 @@ from .db import (
 
 SESSION_TTL_SECONDS = 8 * 60 * 60
 MIN_PASSWORD_LENGTH = 10
+HAS_ACCOUNT_COOKIE = "aq_has_account"
+
+
+def set_has_account_cookie(response):
+    response.set_cookie(
+        HAS_ACCOUNT_COOKIE,
+        "1",
+        max_age=365 * 24 * 60 * 60,
+        httponly=True,
+        secure=current_app.config.get("APP_ENV") == "production",
+        samesite="Lax",
+    )
+    return response
 
 _COMMON_PASSWORDS = frozenset(
     {

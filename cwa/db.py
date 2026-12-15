@@ -4,6 +4,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from .status import compute_display_status
+from .validate import normalize_staff_phone, normalize_student_email
 
 
 def now_iso():
@@ -170,6 +171,59 @@ def init_db(db_path):
                 conn.execute("ALTER TABLE water_points ADD COLUMN position_source TEXT NULL")
             if "position_set_at" not in cols:
                 conn.execute("ALTER TABLE water_points ADD COLUMN position_set_at TEXT NULL")
+            if "code" not in cols:
+                conn.execute("ALTER TABLE water_points ADD COLUMN code TEXT NULL")
+            if "needs_verification" not in cols:
+                conn.execute("ALTER TABLE water_points ADD COLUMN needs_verification INTEGER NOT NULL DEFAULT 0")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_water_points_code ON water_points(code) WHERE code IS NOT NULL"
+            )
+
+            ucols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(users)").fetchall()
+            }
+            if "phone" not in ucols:
+                conn.execute("ALTER TABLE users ADD COLUMN phone TEXT NULL")
+            if "email_invalid" not in ucols:
+                conn.execute("ALTER TABLE users ADD COLUMN email_invalid INTEGER NOT NULL DEFAULT 0")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL"
+            )
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_identifier_lower ON users(lower(identifier))"
+            )
+
+            # Safe migration of existing student emails and staff phones
+            student_rows = conn.execute(
+                "SELECT id, identifier FROM users WHERE role = 'student'"
+            ).fetchall()
+            for sr in student_rows:
+                norm_email, err = normalize_student_email(sr["identifier"])
+                if norm_email:
+                    if norm_email != sr["identifier"]:
+                        conn.execute(
+                            "UPDATE users SET identifier = ?, email_invalid = 0 WHERE id = ?",
+                            (norm_email, sr["id"]),
+                        )
+                else:
+                    conn.execute(
+                        "UPDATE users SET identifier = ?, email_invalid = 1 WHERE id = ?",
+                        (str(sr["identifier"]).strip().lower(), sr["id"]),
+                    )
+
+            staff_rows = conn.execute(
+                "SELECT id, identifier, phone FROM users WHERE role IN ('ground_staff', 'manager', 'admin')"
+            ).fetchall()
+            for st in staff_rows:
+                if not st["phone"]:
+                    norm_phone, _ = normalize_staff_phone(st["identifier"])
+                    if norm_phone:
+                        conn.execute(
+                            "UPDATE users SET phone = ?, identifier = ? WHERE id = ?",
+                            (norm_phone, norm_phone, st["id"]),
+                        )
+
             _seed_primary_if_empty(conn)
             conn.execute(
                 "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (1, ?)",
@@ -299,6 +353,8 @@ def _format_point(conn, row):
         "accuracy_m": pt.get("accuracy_m") if show_position else None,
         "position_source": pt.get("position_source") if show_position else None,
         "position_set_at": pt.get("position_set_at") if show_position else None,
+        "code": pt.get("code"),
+        "needs_verification": bool(pt.get("needs_verification", 0)),
     }
 
 
@@ -752,12 +808,14 @@ def is_staff_session_valid(db_path, token_hash, now_str):
 # --- Users, Sessions, and Login Throttling ---
 
 
-def create_user(db_path, role, name, identifier, password_hash):
+def create_user(db_path, role, name, identifier, password_hash, phone=None):
     conn = get_connection(db_path)
     try:
         norm_id = identifier.strip().lower()
+        norm_phone = phone.strip() if phone else None
         existing = conn.execute(
-            "SELECT id FROM users WHERE lower(identifier) = ?", (norm_id,)
+            "SELECT id FROM users WHERE lower(identifier) = ? OR (? IS NOT NULL AND phone = ?)",
+            (norm_id, norm_phone, norm_phone),
         ).fetchone()
         if existing:
             return None, "duplicate"
@@ -765,14 +823,14 @@ def create_user(db_path, role, name, identifier, password_hash):
         with conn:
             cur = conn.execute(
                 """
-                INSERT INTO users (role, name, identifier, password_hash, is_active, created_at)
-                VALUES (?, ?, ?, ?, 1, ?)
+                INSERT INTO users (role, name, identifier, phone, password_hash, is_active, created_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?)
                 """,
-                (role, name.strip(), norm_id, password_hash, ts),
+                (role, name.strip(), norm_id, norm_phone, password_hash, ts),
             )
             uid = cur.lastrowid
         row = conn.execute(
-            "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users WHERE id = ?",
+            "SELECT id, role, name, identifier, phone, email_invalid, is_active, created_at, last_login_at FROM users WHERE id = ?",
             (uid,),
         ).fetchone()
         return dict(row), None
@@ -792,11 +850,33 @@ def get_user_by_identifier(db_path, identifier):
         conn.close()
 
 
+def get_user_by_phone(db_path, phone):
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            "SELECT * FROM users WHERE phone = ?", (phone,)
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def list_invalid_student_emails(db_path):
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT id, name, identifier FROM users WHERE role = 'student' AND email_invalid = 1"
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
 def get_user_by_id(db_path, user_id):
     conn = get_connection(db_path)
     try:
         row = conn.execute(
-            "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users WHERE id = ?",
+            "SELECT id, role, name, identifier, phone, email_invalid, is_active, created_at, last_login_at FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
         return dict(row) if row else None
@@ -809,12 +889,12 @@ def list_users(db_path, role=None):
     try:
         if role:
             rows = conn.execute(
-                "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users WHERE role = ? ORDER BY id ASC",
+                "SELECT id, role, name, identifier, phone, email_invalid, is_active, created_at, last_login_at FROM users WHERE role = ? ORDER BY id ASC",
                 (role,),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users ORDER BY role ASC, id ASC"
+                "SELECT id, role, name, identifier, phone, email_invalid, is_active, created_at, last_login_at FROM users ORDER BY role ASC, id ASC"
             ).fetchall()
         return [dict(r) for r in rows]
     finally:
