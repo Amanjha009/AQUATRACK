@@ -13,7 +13,7 @@
   <header class="site-header">
     <div class="container header-inner">
       <a href="/" class="brand">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.2" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2457C5" stroke-width="2.2" aria-hidden="true">
           <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path>
         </svg>
         <span>AquaTrack</span>
@@ -50,7 +50,8 @@
             </form>
           {% endif %}
         {% else %}
-          <a href="/login" {% if active_page == 'login' %}aria-current="page"{% endif %}>Student Login</a>
+          <a href="/signup" {% if active_page == 'signup' %}aria-current="page"{% endif %}>Create Account</a>
+          <a href="/login" {% if active_page == 'login' %}aria-current="page"{% endif %}>Sign In</a>
           <a href="/admin/login">Staff Portal</a>
         {% endif %}
       </nav>

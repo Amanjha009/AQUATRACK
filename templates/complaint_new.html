@@ -4,16 +4,16 @@
 {% block content %}
 <section class="page-head">
   <h1>Raise a Water-Point Complaint</h1>
-  <p class="muted">Upload 1–3 photos and confirm the water station. Coordinates are used only to suggest the nearest 3 stations.</p>
+  <p class="muted">Select the room/water point and upload 1–3 photos. Coordinates come only from the selected location or your optional GPS helper.</p>
 </section>
 
 {% if error_msg %}
-  <div class="banner banner-error mb-16">{{ error_msg }}</div>
+  <div class="banner banner-error mb-16" role="alert">{{ error_msg }}</div>
 {% endif %}
 
 {% if suggested %}
 <section class="card">
-  <h2>Nearest 3 Stations (Confirm One Below)</h2>
+  <h2>Nearest water points to you (confirm below)</h2>
   <ul>
     {% for s in suggested %}
       <li><strong>{{ s.name }}</strong> — {{ s.distance_m }} m away</li>
@@ -27,46 +27,59 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
     <div class="form-group">
-      <label for="c-station">Water station (required)</label>
+      <label for="c-station">Room / Water point (required)</label>
       <select id="c-station" name="station_id" required>
-        <option value="">-- Select water station --</option>
-        {% for pt in points %}
-          <option value="{{ pt.id }}">{{ pt.name }}{% if pt.building %} ({{ pt.building }}){% endif %}</option>
+        <option value="" data-lat="" data-lng="">-- Select a water point --</option>
+        {% for grp in floor_groups %}
+          <optgroup label="{{ grp.label }}">
+            {% for pt in grp.points %}
+              <option value="{{ pt.id }}"
+                      data-lat="{{ pt.lat if pt.lat is not none else '' }}"
+                      data-lng="{{ pt.lng if pt.lng is not none else '' }}"
+                      {% if selected_station == pt.id %}selected{% endif %}>
+                {{ pt.name }}
+              </option>
+            {% endfor %}
+          </optgroup>
         {% endfor %}
+        <option value="__other__" data-lat="" data-lng="" {% if selected_station == '__other__' %}selected{% endif %}>Other / not listed</option>
       </select>
+      <p id="coord-display" class="small muted mt-8">
+        {% if lat and lng %}Location: {{ lat }}, {{ lng }}{% else %}Select a room to auto-fill coordinates.{% endif %}
+      </p>
     </div>
 
-    <div class="form-group">
-      <label for="c-cat">Category</label>
-      <select id="c-cat" name="category" required>
-        <option value="empty">Empty / No water</option>
-        <option value="leakage">Leakage</option>
-        <option value="contamination">Water quality / contamination</option>
-        <option value="broken_tap">Broken tap / dispenser</option>
-        <option value="other">Other</option>
-      </select>
-    </div>
-
-    <div class="form-group">
-      <label for="c-desc">Description (5–500 characters)</label>
-      <textarea id="c-desc" name="description" required minlength="5" maxlength="500" placeholder="Describe the issue clearly"></textarea>
-    </div>
-
-    <div class="coord-grid">
+    <div id="manual-coords" class="coord-grid">
       <div class="form-group">
-        <label for="c-lat">Latitude (optional if station has coordinates)</label>
-        <input id="c-lat" name="lat" type="text" value="{{ lat }}" placeholder="e.g. 12.642098">
+        <label for="c-lat">Latitude</label>
+        <input id="c-lat" name="lat" type="text" value="{{ lat }}" placeholder="e.g. 12.642127" readonly>
       </div>
       <div class="form-group">
         <label for="c-lng">Longitude</label>
-        <input id="c-lng" name="lng" type="text" value="{{ lng }}" placeholder="e.g. 77.440801">
+        <input id="c-lng" name="lng" type="text" value="{{ lng }}" placeholder="e.g. 77.440276" readonly>
       </div>
     </div>
     <input id="c-acc" name="accuracy_m" type="hidden" value="{{ accuracy_m }}">
 
     <div class="btn-row mb-16">
-      <button type="button" id="btn-geolocate" class="btn btn-secondary">Use My GPS Coordinates</button>
+      <button type="button" id="btn-geolocate" class="btn btn-secondary">Suggest nearest via GPS (optional)</button>
       <span id="geo-status" class="small muted"></span>
+    </div>
+
+    <div class="form-group">
+      <label for="c-cat">Category</label>
+      <select id="c-cat" name="category" required>
+        <option value="empty" {% if selected_category == 'empty' %}selected{% endif %}>Empty / No water</option>
+        <option value="leakage" {% if selected_category == 'leakage' %}selected{% endif %}>Leakage</option>
+        <option value="contamination" {% if selected_category == 'contamination' %}selected{% endif %}>Water quality / contamination</option>
+        <option value="broken_tap" {% if selected_category == 'broken_tap' %}selected{% endif %}>Broken tap / dispenser</option>
+        <option value="other" {% if selected_category == 'other' %}selected{% endif %}>Other</option>
+      </select>
+    </div>
+
+    <div class="form-group">
+      <label for="c-desc">Description (5–500 characters)</label>
+      <textarea id="c-desc" name="description" required minlength="5" maxlength="500" placeholder="Describe the issue clearly">{{ desc_val or '' }}</textarea>
     </div>
 
     <div class="form-group">
@@ -79,4 +92,5 @@
 </section>
 
 <script src="/js/geolocate.js" defer></script>
+<script src="/js/image_resize.js" defer></script>
 {% endblock %}

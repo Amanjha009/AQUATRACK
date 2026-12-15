@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 from cwa.auth import hash_password, validate_password_strength
 from cwa.db import create_user, init_db
+from cwa.validate import normalize_staff_phone, normalize_student_email
 
 
 def main():
@@ -24,7 +25,8 @@ def main():
         help="Role for the new user",
     )
     parser.add_argument("--name", help="Full name")
-    parser.add_argument("--identifier", help="Roll number, email, or staff ID")
+    parser.add_argument("--phone", help="10-digit Indian mobile number (for staff/manager/admin)")
+    parser.add_argument("--email", help="Campus email (for student)")
     parser.add_argument(
         "--db",
         default=os.environ.get("CWA_DB_PATH")
@@ -38,10 +40,20 @@ def main():
         print("Error: Name must be between 2 and 80 characters.", file=sys.stderr)
         sys.exit(1)
 
-    identifier = (args.identifier or input("Identifier (email or ID): ")).strip()
-    if len(identifier) < 3 or len(identifier) > 80:
-        print("Error: Identifier must be between 3 and 80 characters.", file=sys.stderr)
-        sys.exit(1)
+    phone = None
+    if args.role == "student":
+        raw_email = (args.email or input("Campus email (e.g. 26btrcf001@jainuniversity.ac.in): ")).strip()
+        identifier, err = normalize_student_email(raw_email)
+        if err:
+            print(f"Error: {err}", file=sys.stderr)
+            sys.exit(1)
+    else:
+        raw_phone = (args.phone or input("Mobile number (e.g. 9876543210): ")).strip()
+        identifier, err = normalize_staff_phone(raw_phone)
+        if err:
+            print(f"Error: {err}", file=sys.stderr)
+            sys.exit(1)
+        phone = identifier
 
     pw = getpass.getpass("Password (min 10 chars): ")
     pw2 = getpass.getpass("Confirm password: ")
@@ -55,9 +67,9 @@ def main():
         sys.exit(1)
 
     init_db(args.db)
-    user, err = create_user(args.db, args.role, name, identifier, hash_password(pw))
+    user, err = create_user(args.db, args.role, name, identifier, hash_password(pw), phone=phone)
     if err == "duplicate":
-        print("Error: A user with that identifier already exists.", file=sys.stderr)
+        print("Error: A user with that email or phone number already exists.", file=sys.stderr)
         sys.exit(1)
 
     print(f"Created {user['role']} user #{user['id']} ({user['identifier']}).")

@@ -313,3 +313,48 @@ def parse_positive_int(raw):
         return val if val > 0 else None
     except (TypeError, ValueError):
         return None
+
+
+STUDENT_EMAIL_PATTERN = r"^[0-9]{2}[a-z]{3,8}[0-9]{3,4}@jainuniversity\.ac\.in$"
+_STUDENT_EMAIL_RE = re.compile(STUDENT_EMAIL_PATTERN)
+_INDIAN_MOBILE_RE = re.compile(r"^[6-9][0-9]{9}$")
+
+
+def normalize_student_email(raw):
+    if not isinstance(raw, str):
+        return None, "Enter your campus email like 26btrcf001@jainuniversity.ac.in"
+    norm = raw.strip().lower()
+    if not _STUDENT_EMAIL_RE.fullmatch(norm):
+        return None, "Enter your campus email like 26btrcf001@jainuniversity.ac.in"
+    return norm, None
+
+
+def normalize_staff_phone(raw):
+    if not isinstance(raw, str):
+        return None, "Enter a valid 10-digit Indian mobile number."
+    cleaned = re.sub(r"[\s-]+", "", raw.strip())
+    if cleaned.startswith("+91"):
+        digits = cleaned[3:]
+    elif cleaned.startswith("91") and len(cleaned) == 12:
+        digits = cleaned[2:]
+    else:
+        digits = cleaned
+    if not _INDIAN_MOBILE_RE.fullmatch(digits):
+        return None, "Enter a valid 10-digit Indian mobile number."
+    return f"+91{digits}", None
+
+
+def mask_phone(phone):
+    s = str(phone or "")
+    if s.startswith("+91") and len(s) == 13:
+        return f"+91 {s[3:5]}•••••{s[10:]}"
+    if len(s) >= 4:
+        return "••••••" + s[-4:]
+    return "••••"
+
+
+def is_safe_next_url(target):
+    if not target or not isinstance(target, str):
+        return False
+    t = target.strip()
+    return t.startswith("/") and not t.startswith("//") and not t.startswith("/\\")

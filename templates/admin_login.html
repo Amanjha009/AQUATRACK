@@ -10,13 +10,13 @@
 <section class="card narrow-card">
   <h2>Sign In</h2>
   {% if error_msg %}
-    <div class="banner banner-error mb-16">{{ error_msg }}</div>
+    <div class="banner banner-error mb-16" role="alert">{{ error_msg }}</div>
   {% endif %}
   <form method="post" action="/admin/login">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="form-group">
-      <label for="admin-identifier">Staff ID or email</label>
-      <input id="admin-identifier" name="identifier" type="text" required autocomplete="username" maxlength="80">
+      <label for="admin-phone">Mobile number</label>
+      <input id="admin-phone" name="phone" type="tel" required autocomplete="tel" maxlength="20" placeholder="9876543210 or +919876543210" value="{{ phone_val or '' }}">
     </div>
     <div class="form-group">
       <label for="admin-password">Password</label>
