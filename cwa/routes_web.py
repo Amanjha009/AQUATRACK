@@ -37,6 +37,7 @@ from .db import (
     get_primary_water_point,
     get_user_by_identifier,
     list_active_water_points,
+    list_complaints,
     list_history,
     list_public_pending_reports,
     list_staff_reports,
@@ -250,11 +251,18 @@ def admin_logout():
 @role_required("ground_staff", "manager", "admin")
 def admin_ground():
     db_path = current_app.config["DB_PATH"]
+    user = get_current_user()
     points = list_active_water_points(db_path)
+    complaints = (
+        list_complaints(db_path, assigned_to=user["id"])
+        if user["role"] == "ground_staff"
+        else list_complaints(db_path)
+    )
     return render_template(
         "admin_ground.html",
         active_page="ground",
         points=points,
+        complaints=complaints,
         format_ist=format_ist,
     )
 
@@ -263,10 +271,20 @@ def admin_ground():
 @role_required("manager", "admin")
 def admin_manager():
     db_path = current_app.config["DB_PATH"]
+    status_filter = clean_str(request.args.get("status")) or ""
+    station_filter = clean_str(request.args.get("station_id")) or ""
+    date_filter = clean_str(request.args.get("date")) or ""
+
     points = list_active_water_points(db_path)
     pending = list_staff_reports(db_path, "pending")
     history = list_history(db_path)
     ground_users = list_users(db_path, role="ground_staff")
+    complaints = list_complaints(
+        db_path,
+        status=status_filter or None,
+        station_id=station_filter or None,
+        date_prefix=date_filter or None,
+    )
     return render_template(
         "admin_manager.html",
         active_page="manager",
@@ -274,6 +292,10 @@ def admin_manager():
         pending=pending,
         history=history,
         ground_users=ground_users,
+        complaints=complaints,
+        status_filter=status_filter,
+        station_filter=station_filter,
+        date_filter=date_filter,
         format_ist=format_ist,
     )
 

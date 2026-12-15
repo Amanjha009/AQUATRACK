@@ -20,6 +20,23 @@
 
 <section class="card">
   <h2>Complaint Inbox</h2>
+  <form method="get" action="/admin/manager" class="inline-form mb-16">
+    <select name="status" class="w-auto">
+      <option value="">All statuses</option>
+      {% for st in ['open', 'assigned', 'in_progress', 'completed_pending_review', 'resolved', 'rejected'] %}
+        <option value="{{ st }}" {% if status_filter == st %}selected{% endif %}>{{ st }}</option>
+      {% endfor %}
+    </select>
+    <select name="station_id" class="w-auto">
+      <option value="">All stations</option>
+      {% for pt in points %}
+        <option value="{{ pt.id }}" {% if station_filter == pt.id %}selected{% endif %}>{{ pt.name }}</option>
+      {% endfor %}
+    </select>
+    <input name="date" type="date" value="{{ date_filter }}" class="w-auto">
+    <button type="submit" class="btn btn-secondary btn-sm">Filter</button>
+    <a href="/admin/manager" class="btn btn-secondary btn-sm">Clear</a>
+  </form>
   {% if complaints %}
     <div class="table-wrap">
       <table>

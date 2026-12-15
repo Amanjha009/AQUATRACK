@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}Complaint #{{ comp.id }} — AquaTrack{% endblock %}
+
+{% block content %}
+<section class="page-head flex-between">
+  <div>
+    <h1>Complaint #{{ comp.id }}</h1>
+    <p class="muted">{{ comp.station_name }} &middot; Category: <strong>{{ comp.category }}</strong> &middot; Status: <strong>{{ comp.status }}</strong></p>
+  </div>
+  {% if current_user.role == 'student' %}
+    <a href="/complaints" class="btn btn-secondary">Back to My Complaints</a>
+  {% elif current_user.role == 'ground_staff' %}
+    <a href="/admin/ground" class="btn btn-secondary">Back to Ground Panel</a>
+  {% else %}
+    <a href="/admin/manager" class="btn btn-secondary">Back to Manager Inbox</a>
+  {% endif %}
+</section>
+
+{% if error_msg %}
+  <div class="banner banner-error mb-16">{{ error_msg }}</div>
+{% endif %}
+{% if success_msg %}
+  <div class="banner banner-success mb-16">{{ success_msg }}</div>
+{% endif %}
+
+<section class="card">
+  <h2>Details</h2>
+  <p>{{ comp.description }}</p>
+  <p class="small muted">
+    Coordinates: {{ comp.lat }}, {{ comp.lng }}
+    {% if comp.accuracy_m is not none %}(&plusmn;{{ comp.accuracy_m }} m){% endif %}
+    &middot; Assigned to: {{ comp.assigned_name or 'Unassigned' }}
+    &middot; Created: {{ format_ist(comp.created_at) }}
+  </p>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Before Photos (Student)</h2>
+    {% if before_media %}
+      <div class="media-grid">
+        {% for m in before_media %}
+          <a href="/media/{{ m.file_key }}" target="_blank" rel="noopener">
+            <img src="/media/{{ m.file_key }}" alt="Before photo" class="media-thumb">
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="muted">No before photos.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>After Photos (Staff Completion Proof)</h2>
+    {% if after_media %}
+      <div class="media-grid">
+        {% for m in after_media %}
+          <a href="/media/{{ m.file_key }}" target="_blank" rel="noopener">
+            <img src="/media/{{ m.file_key }}" alt="After photo" class="media-thumb">
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="muted">No completion photos uploaded yet.</p>
+    {% endif %}
+  </section>
+</div>
+
+{% if current_user.role in ('manager', 'admin') %}
+<section class="card">
+  <h2>Manager Actions</h2>
+  <form method="post" action="/complaints/{{ comp.id }}/assign" class="mb-16">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="grid-2">
+      <div class="form-group">
+        <label for="assign-staff">Assign to ground staff</label>
+        <select id="assign-staff" name="ground_staff_id" required>
+          <option value="">-- Select ground staff --</option>
+          {% for g in ground_users %}
+            <option value="{{ g.id }}" {% if comp.assigned_to == g.id %}selected{% endif %}>{{ g.name }} ({{ g.identifier }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="assign-note">Assignment note (optional)</label>
+        <input id="assign-note" name="note" type="text" maxlength="200">
+      </div>
+    </div>
+    <button type="submit" class="btn btn-primary">Assign</button>
+  </form>
+
+  {% if comp.status == 'completed_pending_review' %}
+  <form method="post" action="/complaints/{{ comp.id }}/review">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-group">
+      <label for="rev-note">Review note (optional)</label>
+      <input id="rev-note" name="note" type="text" maxlength="200">
+    </div>
+    <div class="btn-row">
+      <button type="submit" name="decision" value="resolved" class="btn btn-primary">Approve &amp; Resolve</button>
+      <button type="submit" name="decision" value="rejected" class="btn btn-danger">Reject Completion</button>
+    </div>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if current_user.role == 'ground_staff' and comp.assigned_to == current_user.id %}
+<section class="card">
+  <h2>Ground Staff Actions</h2>
+  {% if comp.status in ('assigned', 'rejected') %}
+  <form method="post" action="/complaints/{{ comp.id }}/start" class="mb-16">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-secondary">Mark In Progress</button>
+  </form>
+  {% endif %}
+
+  {% if comp.status in ('assigned', 'in_progress', 'rejected') %}
+  <form method="post" action="/complaints/{{ comp.id }}/complete" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-group">
+      <label for="after-note">Work summary note</label>
+      <input id="after-note" name="note" type="text" maxlength="200" placeholder="e.g. Refilled and cleaned area">
+    </div>
+    <div class="form-group">
+      <label for="after-photos">After photos (1–3 JPEG/PNG/WebP, max 5 MB each)</label>
+      <input id="after-photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
+    </div>
+    <button type="submit" class="btn btn-primary">Submit Completion Proof</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Audit Timeline</h2>
+  {% if comp.events %}
+    <ul>
+      {% for ev in comp.events %}
+        <li>
+          <strong>{{ ev.event }}</strong> by {{ ev.actor_name }} ({{ ev.actor_role }})
+          at {{ format_ist(ev.created_at) }}
+          {% if ev.note %} — {{ ev.note }}{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No events recorded.</p>
+  {% endif %}
+</section>
+{% endblock %}

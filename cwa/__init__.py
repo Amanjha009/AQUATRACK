@@ -10,6 +10,7 @@ from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
 from .auth import get_current_user
 from .db import init_db
+from .routes_complaints import complaints_bp
 from .routes_public import public_bp
 from .routes_staff import staff_bp
 from .routes_web import web_bp
@@ -95,6 +96,14 @@ def create_app(test_config=None):
     csrf.init_app(app)
     init_db(app.config["DB_PATH"])
 
+    @app.before_request
+    def _set_upload_limit():
+        if request.method == "POST" and (
+            request.path == "/complaints/new"
+            or (request.path.startswith("/complaints/") and request.path.endswith("/complete"))
+        ):
+            request.max_content_length = 16 * 1024 * 1024
+
     @app.context_processor
     def inject_user():
         return {"current_user": get_current_user()}
@@ -104,6 +113,7 @@ def create_app(test_config=None):
         return jsonify({"ok": True, "storage": "sqlite"})
 
     app.register_blueprint(web_bp)
+    app.register_blueprint(complaints_bp)
     app.register_blueprint(public_bp)
     app.register_blueprint(staff_bp)
 

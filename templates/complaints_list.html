@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}My Complaints — AquaTrack{% endblock %}
+
+{% block content %}
+<section class="page-head flex-between">
+  <div>
+    <h1>My Complaints</h1>
+    <p class="muted">Track your submitted water-point issues and view staff completion photos.</p>
+  </div>
+  <a href="/complaints/new" class="btn btn-primary">Raise Complaint</a>
+</section>
+
+<section class="card">
+  {% if complaints %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Station</th>
+            <th>Category</th>
+            <th>Status</th>
+            <th>Assigned To</th>
+            <th>Updated</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in complaints %}
+            <tr>
+              <td>#{{ c.id }}</td>
+              <td>{{ c.station_name or c.station_id }}</td>
+              <td>{{ c.category }}</td>
+              <td>{{ c.status }}</td>
+              <td>{{ c.assigned_name or 'Unassigned' }}</td>
+              <td>{{ format_ist(c.updated_at) }}</td>
+              <td><a href="/complaints/{{ c.id }}" class="btn btn-secondary btn-sm">View</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">You have not raised any complaints yet.</p>
+  {% endif %}
+</section>
+{% endblock %}
