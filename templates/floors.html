@@ -100,7 +100,11 @@
           </table>
         </div>
       {% else %}
-        <p class="muted">No dispensers listed on this floor yet.</p>
+        {% if current_user and current_user.role in ('manager', 'admin') %}
+          <p class="muted">No dispensers yet — <a href="/admin/dispensers">add one</a>.</p>
+        {% else %}
+          <p class="muted">No dispensers listed on this floor yet.</p>
+        {% endif %}
       {% endif %}
     </div>
   {% endfor %}

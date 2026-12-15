@@ -198,9 +198,18 @@ def create_app(test_config=None):
 
     @app.errorhandler(Exception)
     def handle_unexpected(err):
-        app.logger.exception("Unexpected error: %s", err)
+        ref_id = secrets.token_hex(4)
+        app.logger.exception("Unhandled error [ref=%s]: %s", ref_id, err)
         if request.path.startswith("/api/"):
-            return jsonify({"error": "Unexpected server error."}), 500
-        return render_template("error.html", code=500, message="An unexpected server error occurred."), 500
+            return jsonify({"error": "Unexpected server error.", "ref": ref_id}), 500
+        return (
+            render_template(
+                "error.html",
+                code=500,
+                message="An unexpected server error occurred.",
+                ref_id=ref_id,
+            ),
+            500,
+        )
 
     return app

@@ -155,7 +155,7 @@ def complaint_new():
                 media_items, up_err = process_and_save_images(
                     request.files.getlist("photos"),
                     current_app.config["UPLOAD_DIR"],
-                    min_files=1,
+                    min_files=0 if is_other else 1,
                     max_files=3,
                 )
                 if up_err:

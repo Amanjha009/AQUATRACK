@@ -261,10 +261,12 @@ def admin_login():
 
         throttled, wait_s = is_login_throttled(db_path, ip, throttle_key)
         if throttled:
+            current_app.logger.warning("Admin login blocked (locked) for phone=%s ip=%s", throttle_key, ip)
             error_msg = f"Too many failed attempts. Try again in {wait_s} seconds."
             return render_template("admin_login.html", active_page="", error_msg=error_msg, phone_val=phone_val), 429
 
         if phone_err:
+            current_app.logger.warning("Admin login failed (invalid phone format) for ip=%s", ip)
             record_failed_login(db_path, ip, throttle_key)
             return render_template(
                 "admin_login.html",
@@ -274,15 +276,22 @@ def admin_login():
             ), 401
 
         found = get_user_by_phone(db_path, norm_phone) or get_user_by_identifier(db_path, norm_phone)
-        if (
-            not found
-            or not found["is_active"]
-            or found["role"] not in ("ground_staff", "manager", "admin")
-            or not verify_password(found["password_hash"], password)
-        ):
+        if not found:
+            current_app.logger.warning("Admin login failed (unknown phone=%s) ip=%s", norm_phone, ip)
             record_failed_login(db_path, ip, norm_phone)
-            error_msg = "Invalid phone number or password."
-            return render_template("admin_login.html", active_page="", error_msg=error_msg, phone_val=phone_val), 401
+            return render_template("admin_login.html", active_page="", error_msg="Invalid phone number or password.", phone_val=phone_val), 401
+        if not found["is_active"]:
+            current_app.logger.warning("Admin login failed (inactive account id=%s) ip=%s", found["id"], ip)
+            record_failed_login(db_path, ip, norm_phone)
+            return render_template("admin_login.html", active_page="", error_msg="Invalid phone number or password.", phone_val=phone_val), 401
+        if found["role"] not in ("ground_staff", "manager", "admin"):
+            current_app.logger.warning("Admin login failed (wrong role=%s) ip=%s", found["role"], ip)
+            record_failed_login(db_path, ip, norm_phone)
+            return render_template("admin_login.html", active_page="", error_msg="Invalid phone number or password.", phone_val=phone_val), 401
+        if not verify_password(found["password_hash"], password):
+            current_app.logger.warning("Admin login failed (wrong password for user id=%s) ip=%s", found["id"], ip)
+            record_failed_login(db_path, ip, norm_phone)
+            return render_template("admin_login.html", active_page="", error_msg="Invalid phone number or password.", phone_val=phone_val), 401
 
         clear_login_throttle(db_path, ip, norm_phone)
         login_user(db_path, found)
@@ -309,6 +318,12 @@ def home():
     return _redirect_for_role(user["role"])
 
 
+@web_bp.get("/water")
+@login_required
+def water_page():
+    return redirect(url_for("web.floors_page"))
+
+
 @web_bp.get("/floors")
 @login_required
 def floors_page():
@@ -331,48 +346,7 @@ def floors_page():
 @web_bp.route("/report", methods=["GET", "POST"])
 @login_required
 def report_page():
-    db_path = current_app.config["DB_PATH"]
-    points = list_active_dispensers(db_path, placed_only=True)
-    selected_wp = request.args.get("wp", "").strip()
-    if not selected_wp and points:
-        selected_wp = points[0]["id"]
-
-    note_val = ""
-    success_report = None
-    error_msg = None
-
-    if request.method == "POST":
-        client_key = request.remote_addr or "local"
-        if _web_report_limiter.is_limited(client_key):
-            error_msg = "Too many reports submitted recently. Please wait a few minutes before reporting again."
-        else:
-            selected_wp = request.form.get("water_point_id", "").strip()
-            note_val = request.form.get("note", "")
-            payload, err = validate_report({"water_point_id": selected_wp, "note": note_val})
-            if err:
-                error_msg = err
-            else:
-                rep, db_err = create_report(db_path, payload["water_point_id"], payload["note"])
-                if db_err == "not_found":
-                    error_msg = "Dispenser not found."
-                else:
-                    _web_report_limiter.record(client_key)
-                    publish_change(payload["water_point_id"], rep["submitted_at"])
-                    success_report = rep
-                    note_val = ""
-
-    pending = list_public_pending_reports(db_path)
-    return render_template(
-        "report.html",
-        active_page="report",
-        points=points,
-        selected_wp=selected_wp,
-        note_val=note_val,
-        success_report=success_report,
-        error_msg=error_msg,
-        pending=pending,
-        format_ist=format_ist,
-    )
+    return redirect(url_for("web.water_page"))
 
 
 @web_bp.get("/about.html")

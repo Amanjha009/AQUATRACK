@@ -128,7 +128,7 @@ class TestSecurityAndComplaints(unittest.TestCase):
     def test_csrf_rejection(self):
         c = self.app.test_client()
         self._login(c, "26btrcf001@jainuniversity.ac.in", "StudentStrong99!")
-        res = c.post("/report.html", data={"water_point_id": "wp-301", "note": "No CSRF"})
+        res = c.post("/logout", data={})
         self.assertEqual(res.status_code, 400)
 
     def test_password_hashing_and_login_lockout(self):
