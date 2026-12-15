@@ -35,9 +35,10 @@ Open `http://127.0.0.1:3000` in your browser.
 | `SITE_URL` | *(empty)* | Optional base URL for poster QR generation |
 
 ## Roles & Portals
-- **`/login` (and `/` when unauthenticated):** Student Login & Sign-up (roll number/email + password, min 10 chars).
-- **`/complaints`, `/complaints/new`, `/complaints/<id>`:** Students raise complaints (1–3 before photos, station + campus coordinates within 300 m) and track status + staff after-photos.
-- **`/admin/login`:** Separate Staff & Management login portal, routing by role:
+- **`/` (unauthenticated):** Redirects to `/signup` for new visitors, or `/login` if `aq_has_account=1` cookie is set (including after logout).
+- **`/signup` & `/login`:** Separate Student Create Account and Sign In pages. Students sign in with their Jain University campus email (`26btrcf001@jainuniversity.ac.in`, min 10-char password).
+- **`/complaints`, `/complaints/new`, `/complaints/<id>`:** Students raise complaints (room/location dropdown grouped by floor + 1–3 before photos) and track status + staff after-photos.
+- **`/admin/login`:** Separate Staff & Management login portal using 10-digit Indian mobile number + password, routing by role:
   - **`ground_staff` (`/admin/ground`):** View assigned complaints only, mark in progress, upload 1–3 after-photos (`completed_pending_review`).
   - **`manager` (`/admin/manager`, `/staff.html`):** View all complaints (filter by status/station/date), assign ground staff, approve/reject completion, manage water points, export CSV.
   - **`admin` (`/admin/users` + manager/ground access):** Create/disable `ground_staff`, `manager`, and `admin` accounts.
@@ -53,11 +54,12 @@ Open `http://127.0.0.1:3000` in your browser.
 ## Production Deployment Checklist
 1. Set `APP_ENV=production` and a strong `SECRET_KEY` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`).
 2. Configure `RATELIMIT_STORAGE_URI=redis://127.0.0.1:6379/0` for multi-worker rate limiting.
-3. Run behind Gunicorn (`gunicorn -w 2 -b 127.0.0.1:3000 app:app`) and an HTTPS reverse proxy (Nginx/Caddy) with `TRUSTED_PROXY_HOPS=1`.
+3. Run behind Gunicorn (`gunicorn -w 2 -b 127.0.0.1:3000 app:app`) and an HTTPS reverse proxy (Nginx/Caddy) with `TRUSTED_PROXY_HOPS=1`. Raise the proxy's request body-size limit (e.g. `client_max_body_size 20m;` in Nginx; similar in ngrok/Cloudflare) so 16 MB photo uploads reach Flask.
 4. Schedule daily SQLite backups (`sqlite3 data/campus-water.db ".backup 'backup.db'"`) and periodic `purge_closed_complaint_media` cleanup.
 5. **Scaling note:** SQLite (WAL mode) is suitable for a single-campus pilot; migrate to PostgreSQL if deploying across multiple campuses or high write concurrency.
 
-## Known Limitations
+## Known Limitations & Optional Follow-ups
 - Water-point status relies on student reports/complaints and staff verification (no IoT sensors).
-- Survey stations `Water Point S1`..`S9` start with blank `building`/`floor` fields for the admin to populate in the UI.
-- Coordinates are collected from browser geolocation or station coordinates; image EXIF is stripped and never used for location inference.
+- Student email validation (`^[0-9]{2}[a-z]{3,8}[0-9]{3,4}@jainuniversity\.ac\.in$`) checks format only, not mailbox ownership. Optional follow-up: add SMTP OTP/verification link before activating student accounts.
+- Survey stations marked `needs_verification` (and Unlabelled point A/B) are flagged in the admin UI until confirmed.
+- Coordinates are collected from the room dropdown, browser geolocation (HTTPS/`localhost` only), or manual entry; image EXIF is stripped and never used for location inference.

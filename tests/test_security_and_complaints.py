@@ -437,6 +437,45 @@ class TestSecurityAndComplaints(unittest.TestCase):
         for q in qs:
             unsubscribe(q)
 
+    def test_student_email_staff_phone_open_redirect_and_cache_control(self):
+        from cwa.validate import mask_phone, normalize_staff_phone, normalize_student_email
+
+        # Student email strict validation
+        ok_email, err = normalize_student_email("  26BTRCF001@JAINUNIVERSITY.AC.IN ")
+        self.assertIsNone(err)
+        self.assertEqual(ok_email, "26btrcf001@jainuniversity.ac.in")
+        for bad in ("abc@gmail.com", "26btrcf001", "26btrcf001@jainuniversity.ac.in.evil.com", "26btrcf001+x@jainuniversity.ac.in"):
+            val, e = normalize_student_email(bad)
+            self.assertIsNone(val)
+            self.assertIn("26btrcf001@jainuniversity.ac.in", e)
+
+        # Staff phone normalization & masking
+        for raw in ("9876543210", "+91 98765-43210", "919876543210"):
+            ph, e = normalize_staff_phone(raw)
+            self.assertIsNone(e)
+            self.assertEqual(ph, "+919876543210")
+        self.assertEqual(mask_phone("+919876543210"), "+91 98•••••210")
+
+        # Open redirect guard on next=
+        c = self.app.test_client()
+        tok = self._csrf(c, "/login")
+        r = c.post(
+            "/login",
+            data={
+                "csrf_token": tok,
+                "identifier": "26btrcf001@jainuniversity.ac.in",
+                "password": "StudentStrong99!",
+                "next": "https://evil.com/phish",
+            },
+        )
+        self.assertEqual(r.status_code, 302)
+        self.assertNotIn("evil.com", r.headers["Location"])
+
+        # Authenticated page sends Cache-Control: no-store
+        comp_res = c.get("/complaints")
+        self.assertEqual(comp_res.status_code, 200)
+        self.assertEqual(comp_res.headers.get("Cache-Control"), "no-store")
+
 
 if __name__ == "__main__":
     unittest.main()
