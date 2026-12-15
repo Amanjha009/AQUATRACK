@@ -100,7 +100,11 @@
           </table>
         </div>
       {% else %}
-        <p class="muted">No dispensers listed on this floor yet.</p>
+        {% if current_user and current_user.role in ('manager', 'admin') %}
+          <p class="muted">No dispensers yet — <a href="/admin/dispensers">add one</a>.</p>
+        {% else %}
+          <p class="muted">No dispensers listed on this floor yet.</p>
+        {% endif %}
       {% endif %}
     </div>
   {% endfor %}
@@ -111,11 +115,23 @@
   <p id="pd-meta" class="small muted"></p>
   <p id="pd-coords" class="small"></p>
   <p id="pd-status" class="small"></p>
-  {% if current_user and current_user.role == 'student' %}
-    <div class="btn-row">
-      <a id="pd-report-link" href="/complaints/new" class="btn btn-primary">Report a problem here</a>
-    </div>
-  {% endif %}
+  <div class="btn-row">
+    <form id="pd-fill-form" method="post" action="/water/0/status" class="nav-logout-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="status" value="available">
+      <input type="hidden" name="next" value="floors">
+      <button type="submit" class="btn btn-secondary btn-sm">Mark as Filled</button>
+    </form>
+    <form id="pd-empty-form" method="post" action="/water/0/status" class="nav-logout-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="status" value="empty">
+      <input type="hidden" name="next" value="floors">
+      <button type="submit" class="btn btn-secondary btn-sm">Mark as Empty</button>
+    </form>
+    {% if current_user and current_user.role == 'student' %}
+      <a id="pd-report-link" href="/complaints/new" class="btn btn-primary btn-sm">Report a problem here</a>
+    {% endif %}
+  </div>
 </section>
 
 <script src="/js/floor_map.js" defer></script>

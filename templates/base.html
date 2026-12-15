@@ -21,9 +21,9 @@
       <nav class="site-nav open" aria-label="Primary">
         {% if current_user %}
           {% if current_user.role == 'student' %}
+            <a href="/water" {% if active_page == 'water' %}aria-current="page"{% endif %}>Find Water</a>
             <a href="/floors" {% if active_page == 'floors' %}aria-current="page"{% endif %}>Floor Map</a>
             <a href="/complaints" {% if active_page == 'complaints' %}aria-current="page"{% endif %}>Complaints</a>
-            <a href="/report.html" {% if active_page == 'report' %}aria-current="page"{% endif %}>Quick Report</a>
             <a href="/about.html" {% if active_page == 'about' %}aria-current="page"{% endif %}>About</a>
             <form method="post" action="/logout" class="nav-logout-form">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

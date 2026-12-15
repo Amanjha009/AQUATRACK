@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Find Water — AquaTrack{% endblock %}
+
+{% block content %}
+<section class="page-head flex-between">
+  <div>
+    <h1>Find Water</h1>
+    <p class="muted">Search any floor, room, block, or lab to check drinking-water availability across the building.</p>
+  </div>
+  <a href="/floors" class="btn btn-secondary">Open Floor Map</a>
+</section>
+
+{% if error_msg %}
+  <div class="banner banner-error mb-16" role="alert">{{ error_msg }}</div>
+{% endif %}
+{% if success_msg %}
+  <div class="banner banner-success mb-16" aria-live="polite">{{ success_msg }}</div>
+{% endif %}
+
+<section class="card">
+  <form method="get" action="/water">
+    <div class="form-group">
+      <label for="water-q">Search by room, floor, block, or description</label>
+      <input id="water-q" name="q" type="text" value="{{ q }}" placeholder="e.g. 207, 2nd, B, lab, lecture hall">
+    </div>
+    <div class="form-grid-3">
+      <div class="form-group">
+        <label for="water-floor">Floor</label>
+        <select id="water-floor" name="floor">
+          <option value="">All floors</option>
+          <option value="0" {% if floor_val == '0' %}selected{% endif %}>Ground floor</option>
+          <option value="1" {% if floor_val == '1' %}selected{% endif %}>1st floor</option>
+          <option value="2" {% if floor_val == '2' %}selected{% endif %}>2nd floor</option>
+          <option value="3" {% if floor_val == '3' %}selected{% endif %}>3rd floor</option>
+          <option value="4" {% if floor_val == '4' %}selected{% endif %}>4th floor</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="water-status">Status</label>
+        <select id="water-status" name="status">
+          <option value="">All statuses</option>
+          <option value="available" {% if status_val == 'available' %}selected{% endif %}>Available</option>
+          <option value="empty" {% if status_val == 'empty' %}selected{% endif %}>Empty</option>
+          <option value="reported_pending" {% if status_val == 'reported_pending' %}selected{% endif %}>Problem reported</option>
+          <option value="not_verified" {% if status_val == 'not_verified' %}selected{% endif %}>Not verified</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="water-my-floor">Where am I? (sort nearest floor)</label>
+        <select id="water-my-floor" name="my_floor">
+          <option value="">Default order</option>
+          <option value="0" {% if my_floor_val == '0' %}selected{% endif %}>Ground floor</option>
+          <option value="1" {% if my_floor_val == '1' %}selected{% endif %}>1st floor</option>
+          <option value="2" {% if my_floor_val == '2' %}selected{% endif %}>2nd floor</option>
+          <option value="3" {% if my_floor_val == '3' %}selected{% endif %}>3rd floor</option>
+          <option value="4" {% if my_floor_val == '4' %}selected{% endif %}>4th floor</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="checkbox-label">
+        <input name="available_only" type="checkbox" value="1" {% if available_only %}checked{% endif %} class="checkbox-sm">
+        <span>Only show available now</span>
+      </label>
+    </div>
+    <div class="btn-row mt-0">
+      <button type="submit" class="btn btn-primary">Search</button>
+      <a href="/water" class="btn btn-secondary">Clear</a>
+    </div>
+  </form>
+</section>
+
+{% macro render_card(d) %}
+  <article class="card">
+    <h3>{{ d.floor_label }} &middot; Room {{ d.room_no or d.code }} &middot; {{ d.room_label }}</h3>
+    <p class="small muted">Code: {{ d.code }}{% if d.block %} &middot; Block {{ d.block }}{% endif %}</p>
+    <div class="mt-8">
+      {% set icon = 'OK' if d.display_status == 'available' else ('X' if d.display_status == 'empty' else ('!' if d.display_status == 'reported_pending' else '?')) %}
+      <span class="badge badge-{{ d.display_status }}">{{ icon }} &middot; {{ d.display_label }}</span>
+      {% if d.is_stale %}
+        <span class="tag-stale">May be outdated</span>
+      {% endif %}
+    </div>
+    <p class="small mt-8">
+      {% if d.status_source == 'staff' %}
+        Confirmed by staff {{ format_relative_ist(d.status_updated_at) }}
+      {% elif d.status_source == 'student' %}
+        Reported by a student {{ format_relative_ist(d.status_updated_at) }} (not yet verified)
+      {% else %}
+        No update recorded yet
+      {% endif %}
+    </p>
+    {% if d.lat is not none and d.lng is not none %}
+      <p class="small muted">Coordinates: {{ d.lat }}, {{ d.lng }}</p>
+    {% endif %}
+    <div class="btn-row">
+      {% if d.floor is not none %}
+        <a href="/floors?dispenser={{ d.code }}#floor-{{ d.floor }}" class="btn btn-secondary btn-sm">Show on floor map</a>
+      {% endif %}
+      <form method="post" action="/water/{{ d.id }}/status" class="nav-logout-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="status" value="available">
+        <button type="submit" class="btn btn-secondary btn-sm">Mark as Filled</button>
+      </form>
+      <form method="post" action="/water/{{ d.id }}/status" class="nav-logout-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="status" value="empty">
+        <button type="submit" class="btn btn-secondary btn-sm">Mark as Empty</button>
+      </form>
+      {% if current_user and current_user.role == 'student' %}
+        <a href="/complaints/new?dispenser_id={{ d.id }}" class="btn btn-primary btn-sm">Report a problem</a>
+      {% endif %}
+    </div>
+  </article>
+{% endmacro %}
+
+{% if results %}
+  <section>
+    <p class="small muted mb-12">Showing {{ results|length }} dispenser{{ '' if results|length == 1 else 's' }}.</p>
+    <div class="points-grid">
+      {% for d in results %}
+        {{ render_card(d) }}
+      {% endfor %}
+    </div>
+  </section>
+{% else %}
+  <section class="card">
+    <h2>No dispensers matched your search</h2>
+    <p class="muted">Try another room number, floor, or keyword. Here are up to 5 dispensers by floor:</p>
+  </section>
+  <div class="points-grid">
+    {% for d in suggestions %}
+      {{ render_card(d) }}
+    {% endfor %}
+  </div>
+{% endif %}
+{% endblock %}

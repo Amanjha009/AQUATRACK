@@ -79,7 +79,7 @@ class TestSecurityAndComplaints(unittest.TestCase):
             data = {"csrf_token": tok, "identifier": identifier, "password": password}
         res = client.post(path, data=data)
         self.assertEqual(res.status_code, 302)
-        after_path = "/admin/ground" if admin_portal else "/floors"
+        after_path = "/admin/ground" if admin_portal else "/water"
         return self._csrf(client, after_path)
 
     def test_role_isolation_and_home_gate(self):
@@ -128,7 +128,7 @@ class TestSecurityAndComplaints(unittest.TestCase):
     def test_csrf_rejection(self):
         c = self.app.test_client()
         self._login(c, "26btrcf001@jainuniversity.ac.in", "StudentStrong99!")
-        res = c.post("/report.html", data={"water_point_id": "wp-301", "note": "No CSRF"})
+        res = c.post("/logout", data={})
         self.assertEqual(res.status_code, 400)
 
     def test_password_hashing_and_login_lockout(self):
@@ -573,6 +573,113 @@ class TestSecurityAndComplaints(unittest.TestCase):
         self.assertEqual(mconn.execute("SELECT COUNT(*) FROM dispensers WHERE id = 'wp-301'").fetchone()[0], 0)
         self.assertEqual(mconn.execute("SELECT floor FROM dispensers WHERE id = 'wp-207'").fetchone()[0], 2)
         mconn.close()
+
+    def test_qa_matrix_water_and_auth(self):
+        # Row 1: Fresh DB auto-seeds dispensers without running seed_stations manually
+        fresh_db = os.path.join(self.tmp_dir.name, "fresh.db")
+        fresh_app = create_app({"TESTING": True, "DB_PATH": fresh_db, "UPLOAD_DIR": self.upload_dir})
+        fconn = get_connection(fresh_db)
+        self.assertEqual(fconn.execute("SELECT COUNT(*) FROM dispensers").fetchone()[0], 10)
+        fconn.close()
+
+        # Row 2: Student signs up with valid email -> auto-login, lands on /water
+        fc = fresh_app.test_client()
+        tok = self._csrf(fc, "/signup")
+        su = fc.post(
+            "/signup",
+            data={
+                "csrf_token": tok,
+                "name": "Fresher One",
+                "identifier": "26btrcf001@jainuniversity.ac.in",
+                "password": "FresherPass99!",
+                "confirm_password": "FresherPass99!",
+                "privacy_consent": "on",
+            },
+        )
+        self.assertEqual(su.status_code, 302)
+        self.assertIn("/water", su.headers["Location"])
+
+        # Row 3: Invalid emails rejected with friendly message
+        fc2 = fresh_app.test_client()
+        tok2 = self._csrf(fc2, "/signup")
+        for bad_email in ("abc@gmail.com", "26btrcf001", "26btrcf001@jainuniversity.ac.in.evil.com"):
+            r = fc2.post(
+                "/signup",
+                data={
+                    "csrf_token": tok2,
+                    "name": "Bad",
+                    "identifier": bad_email,
+                    "password": "FresherPass99!",
+                    "confirm_password": "FresherPass99!",
+                    "privacy_consent": "on",
+                },
+            )
+            self.assertEqual(r.status_code, 400)
+            self.assertIn(b"26btrcf001@jainuniversity.ac.in", r.data)
+
+        # Row 4, 5, 6: Search 207, lab/ground/B, zzz
+        r207 = fc.get("/water?q=207")
+        self.assertEqual(r207.status_code, 200)
+        self.assertIn(b"Room 207", r207.data)
+        self.assertIn(b"Lecture Hall", r207.data)
+
+        for q in ("lab", "ground", "B"):
+            rq = fc.get(f"/water?q={q}")
+            self.assertEqual(rq.status_code, 200)
+            self.assertNotIn(b"No dispensers matched", rq.data)
+
+        rzzz = fc.get("/water?q=zzz")
+        self.assertEqual(rzzz.status_code, 200)
+        self.assertIn(b"No dispensers matched your search", rzzz.data)
+        self.assertIn(b"5 dispensers by floor", rzzz.data)
+
+        # Row 19: SQLi and XSS in search treated as plain text & escaped
+        rsqli = fc.get("/water?q='; DROP TABLE users;--")
+        self.assertEqual(rsqli.status_code, 200)
+        rxss = fc.get("/water?q=<script>alert(1)</script>")
+        self.assertEqual(rxss.status_code, 200)
+        self.assertNotIn(b"<script>alert(1)</script>", rxss.data)
+        self.assertIn(b"&lt;script&gt;alert(1)&lt;/script&gt;", rxss.data)
+
+        # Row 7 & 8: Student marks 207 empty -> student-reported; repeat within 10 min -> 429 in-page
+        wtok = self._csrf(fc, "/water")
+        m1 = fc.post("/water/disp-b207/status", data={"csrf_token": wtok, "status": "empty"})
+        self.assertEqual(m1.status_code, 302)
+        w_after = fc.get("/water?q=207")
+        self.assertIn(b"Reported by a student", w_after.data)
+
+        m2 = fc.post("/water/disp-b207/status", data={"csrf_token": wtok, "status": "available"})
+        self.assertEqual(m2.status_code, 429)
+        self.assertIn(b"last 10 minutes", m2.data)
+        self.assertNotIn(b'{"error"', m2.data)
+
+        # Row 10: Student calling staff confirm endpoint gets 403
+        self.assertEqual(
+            fc.post("/admin/status-reports/1/confirm", data={"csrf_token": wtok}).status_code,
+            403,
+        )
+
+        # Row 9: Ground staff confirms -> "Confirmed by staff" + status_history row
+        create_user(
+            fresh_db, "ground_staff", "Ground Dev", "+919876543202", hash_password("GroundStrong99!"), phone="+919876543202"
+        )
+        fg = fresh_app.test_client()
+        gtok = self._login(fg, "9876543202", "GroundStrong99!", admin_portal=True)
+        conf = fg.post("/admin/status-reports/1/confirm", data={"csrf_token": gtok})
+        self.assertEqual(conf.status_code, 302)
+        w_conf = fc.get("/water?q=207")
+        self.assertIn(b"Confirmed by staff", w_conf.data)
+
+        fconn = get_connection(fresh_db)
+        hist_cnt = fconn.execute(
+            "SELECT COUNT(*) FROM status_history WHERE water_point_id = 'disp-b207' AND source = 'report_confirmed'"
+        ).fetchone()[0]
+        fconn.close()
+        self.assertGreaterEqual(hist_cnt, 1)
+
+        # Row 15: Staff login works with both 9876543202 and +919876543202
+        fg2 = fresh_app.test_client()
+        self._login(fg2, "+919876543202", "GroundStrong99!", admin_portal=True)
 
 
 if __name__ == "__main__":

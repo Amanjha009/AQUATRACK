@@ -7,6 +7,8 @@
   var pdCoords = document.getElementById("pd-coords");
   var pdStatus = document.getElementById("pd-status");
   var pdLink = document.getElementById("pd-report-link");
+  var pdFillForm = document.getElementById("pd-fill-form");
+  var pdEmptyForm = document.getElementById("pd-empty-form");
 
   var zoomIn = document.getElementById("zoom-in");
   var zoomOut = document.getElementById("zoom-out");
@@ -53,6 +55,15 @@
     if (pdLink) {
       pdLink.href = "/complaints/new?dispenser_id=" + encodeURIComponent(dispId);
     }
+    if (pdFillForm) {
+      pdFillForm.action = "/water/" + encodeURIComponent(dispId) + "/status";
+    }
+    if (pdEmptyForm) {
+      pdEmptyForm.action = "/water/" + encodeURIComponent(dispId) + "/status";
+    }
+    document.querySelectorAll(".floor-pin").forEach(function (p) {
+      p.classList.toggle("pin-selected", p === pin);
+    });
     detailPanel.classList.remove("hidden");
     detailPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
@@ -93,5 +104,18 @@
   var hashMatch = /^#floor-([0-4])$/.exec(window.location.hash || "");
   if (hashMatch) {
     selectFloor(hashMatch[1], false);
+  }
+
+  var params = new URLSearchParams(window.location.search);
+  var targetCode = params.get("dispenser");
+  if (targetCode) {
+    var targetPin = document.querySelector('.floor-pin[data-code="' + targetCode.replace(/"/g, "") + '"]');
+    if (targetPin) {
+      var panel = targetPin.closest(".floor-panel");
+      if (panel) {
+        selectFloor(panel.getAttribute("data-floor-panel"), false);
+      }
+      showPinDetails(targetPin);
+    }
   }
 })();

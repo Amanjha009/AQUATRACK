@@ -139,25 +139,17 @@ class TestCampusWaterApi(unittest.TestCase):
         pts2 = client2.get("/api/dispensers").get_json()
         self.assertEqual(len(pts2), 11)
 
-    def test_server_rendered_report_and_admin_dispensers(self):
+    def test_server_rendered_report_redirects_and_admin_dispensers(self):
         headers = self._login_student()
-        response = self.client.post(
-            "/report.html",
-            data={
-                "csrf_token": headers["X-CSRFToken"],
-                "water_point_id": "disp-b207",
-                "note": "Python-only form report",
-            },
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Report #", response.data)
+        response = self.client.get("/report.html")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/water", response.headers["Location"])
         self.client.post("/logout", data={"csrf_token": headers["X-CSRFToken"]})
 
         admin_headers = self._login_admin()
         dashboard = self.client.get("/admin/dispensers")
         self.assertEqual(dashboard.status_code, 200)
         self.assertIn(b"Dispensers &amp; Pin Placement", dashboard.data)
-        self.assertIn(b"Python-only form report", dashboard.data)
 
         logout = self.client.post("/admin/logout", data={"csrf_token": admin_headers["X-CSRFToken"]})
         self.assertEqual(logout.status_code, 302)

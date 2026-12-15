@@ -67,6 +67,43 @@
 </section>
 
 <section class="card">
+  <h2>Pending Student Status Reports</h2>
+  {% if not pending_status_reports %}
+    <p class="muted">No pending student status reports.</p>
+  {% else %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Dispenser</th><th>Reported</th><th>Student</th><th>Time</th><th>Actions</th></tr></thead>
+        <tbody>
+          {% for sr in pending_status_reports %}
+          <tr>
+            <td>{{ sr.dispenser_name }}</td>
+            <td>{{ sr.reported_status }}</td>
+            <td>{{ sr.student_name }}</td>
+            <td class="muted">{{ format_ist(sr.created_at) }}</td>
+            <td>
+              <div class="btn-row mt-0">
+                <form method="post" action="/admin/status-reports/{{ sr.id }}/confirm">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="next" value="dispensers">
+                  <button type="submit" class="btn btn-primary btn-sm">Confirm</button>
+                </form>
+                <form method="post" action="/admin/status-reports/{{ sr.id }}/dismiss">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="next" value="dispensers">
+                  <button type="submit" class="btn btn-secondary btn-sm">Dismiss</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+</section>
+
+<section class="card">
   <h2>Pending quick reports</h2>
   {% if not pending %}
     <p class="muted">No pending reports.</p>

@@ -307,15 +307,61 @@ def init_db(db_path):
                     old_status TEXT,
                     new_status TEXT NOT NULL,
                     changed_at TEXT NOT NULL,
-                    source TEXT NOT NULL CHECK (source IN ('staff_update', 'report_confirmed', 'refilled')),
-                    note TEXT
+                    source TEXT NOT NULL CHECK (source IN ('staff_update', 'report_confirmed', 'refilled', 'student_report')),
+                    note TEXT,
+                    actor_id INTEGER NULL REFERENCES users(id),
+                    actor_role TEXT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS status_reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    dispenser_id TEXT NOT NULL REFERENCES dispensers(id),
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    reported_status TEXT NOT NULL CHECK (reported_status IN ('available', 'empty')),
+                    created_at TEXT NOT NULL,
+                    verification_status TEXT NOT NULL CHECK (verification_status IN ('pending', 'confirmed', 'dismissed')) DEFAULT 'pending',
+                    reviewed_by INTEGER NULL REFERENCES users(id),
+                    reviewed_at TEXT NULL
                 );
                 """
             )
 
-            ccols = {r["name"] for r in conn.execute("PRAGMA table_info(complaints)").fetchall()}
+            shcols = {r["name"] for r in conn.execute("PRAGMA table_info(status_history)").fetchall()}
+            if "actor_id" not in shcols:
+                conn.execute("ALTER TABLE status_history ADD COLUMN actor_id INTEGER NULL REFERENCES users(id)")
+            if "actor_role" not in shcols:
+                conn.execute("ALTER TABLE status_history ADD COLUMN actor_role TEXT NULL")
+
+            ccols_info = conn.execute("PRAGMA table_info(complaints)").fetchall()
+            ccols = {r["name"] for r in ccols_info}
             if "suggested_location" not in ccols:
                 conn.execute("ALTER TABLE complaints ADD COLUMN suggested_location TEXT NULL")
+            station_col = next((r for r in ccols_info if r["name"] == "station_id"), None)
+            if station_col and station_col["notnull"] == 1:
+                conn.execute("PRAGMA foreign_keys = OFF")
+                conn.executescript(
+                    """
+                    CREATE TABLE complaints_fix (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        student_id INTEGER NOT NULL REFERENCES users(id),
+                        station_id TEXT NULL REFERENCES dispensers(id),
+                        suggested_location TEXT NULL,
+                        category TEXT NOT NULL CHECK (category IN ('empty', 'leakage', 'contamination', 'water_quality', 'broken_tap', 'missing_moved', 'other')),
+                        description TEXT NOT NULL,
+                        lat REAL NULL,
+                        lng REAL NULL,
+                        accuracy_m REAL NULL,
+                        status TEXT NOT NULL CHECK (status IN ('open', 'assigned', 'in_progress', 'completed_pending_review', 'resolved', 'rejected')) DEFAULT 'open',
+                        assigned_to INTEGER NULL REFERENCES users(id),
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    INSERT INTO complaints_fix SELECT id, student_id, station_id, suggested_location, category, description, lat, lng, accuracy_m, status, assigned_to, created_at, updated_at FROM complaints;
+                    DROP TABLE complaints;
+                    ALTER TABLE complaints_fix RENAME TO complaints;
+                    """
+                )
+                conn.execute("PRAGMA foreign_keys = ON")
 
             ucols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
             if "phone" not in ucols:
@@ -358,8 +404,9 @@ def init_db(db_path):
                             (norm_phone, norm_phone, st["id"]),
                         )
 
+            seed_default_dispensers(conn)
             conn.execute(
-                "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (4, ?)",
+                "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (5, ?)",
                 (now_iso(),),
             )
     finally:
@@ -386,6 +433,209 @@ def reset_db(db_path):
         conn.close()
 
 
+DEFAULT_SURVEY_DISPENSERS = (
+    {
+        "id": "disp-a007",
+        "code": "A-007",
+        "floor": 0,
+        "block": "A",
+        "room_no": "007",
+        "room_label": "Vice Chancellor",
+        "lat": 12.642127,
+        "lng": 77.440276,
+        "pin_x_pct": 32.0,
+        "pin_y_pct": 48.0,
+        "needs_verification": 1,
+        "description": "Coords read from video — verify; approximate pin position",
+    },
+    {
+        "id": "disp-b013",
+        "code": "B-013",
+        "floor": 0,
+        "block": "B",
+        "room_no": "013",
+        "room_label": "Faculty room",
+        "lat": 12.642079,
+        "lng": 77.440239,
+        "pin_x_pct": 43.0,
+        "pin_y_pct": 74.0,
+        "needs_verification": 1,
+        "description": "Latitude partly unreadable; plan shows 013 — verify",
+    },
+    {
+        "id": "disp-d119",
+        "code": "D-119",
+        "floor": 1,
+        "block": "D",
+        "room_no": "119",
+        "room_label": "Heat & Mass Transfer Lab",
+        "lat": 12.642042,
+        "lng": 77.440801,
+        "pin_x_pct": 58.0,
+        "pin_y_pct": 11.0,
+        "needs_verification": 0,
+        "description": "Confirmed (approximate pin position)",
+    },
+    {
+        "id": "disp-d206",
+        "code": "D-206",
+        "floor": 2,
+        "block": "D",
+        "room_no": "206",
+        "room_label": "Lecture Hall",
+        "lat": 12.642082,
+        "lng": 77.440834,
+        "pin_x_pct": 57.0,
+        "pin_y_pct": 22.0,
+        "needs_verification": 0,
+        "description": "Confirmed (approximate pin position)",
+    },
+    {
+        "id": "disp-b207",
+        "code": "B-207",
+        "floor": 2,
+        "block": "B",
+        "room_no": "207",
+        "room_label": "Lecture Hall",
+        "lat": 12.641829,
+        "lng": 77.440854,
+        "pin_x_pct": 66.0,
+        "pin_y_pct": 31.0,
+        "needs_verification": 0,
+        "description": "Confirmed (approximate pin position)",
+    },
+    {
+        "id": "disp-c312",
+        "code": "C-312",
+        "floor": 3,
+        "block": "C",
+        "room_no": "312",
+        "room_label": "Lecture Hall",
+        "lat": 12.642048,
+        "lng": 77.440126,
+        "pin_x_pct": 37.0,
+        "pin_y_pct": 63.0,
+        "needs_verification": 0,
+        "description": "Confirmed (approximate pin position)",
+    },
+    {
+        "id": "disp-b407",
+        "code": "B-407",
+        "floor": 4,
+        "block": "B",
+        "room_no": "407",
+        "room_label": "Lecture Hall",
+        "lat": 12.641853,
+        "lng": 77.440818,
+        "pin_x_pct": 67.0,
+        "pin_y_pct": 33.0,
+        "needs_verification": 1,
+        "description": "Caption partly visible — verify; approximate pin position",
+    },
+    {
+        "id": "disp-f4-unlabelled-1",
+        "code": "F4-UNLABELLED-1",
+        "floor": 4,
+        "block": "",
+        "room_no": "",
+        "room_label": "Unlabelled 4th-floor point",
+        "lat": 12.641700,
+        "lng": 77.440808,
+        "pin_x_pct": None,
+        "pin_y_pct": None,
+        "needs_verification": 1,
+        "description": "Noted as 406, which is absent from 4th-floor plan — admin to assign real room",
+    },
+    {
+        "id": "disp-unlabelled-1",
+        "code": "UNLABELLED-1",
+        "floor": None,
+        "block": "",
+        "room_no": "",
+        "room_label": "Unlabelled point 1",
+        "lat": 12.641786,
+        "lng": 77.440194,
+        "pin_x_pct": None,
+        "pin_y_pct": None,
+        "needs_verification": 1,
+        "description": "Floor and room unknown — admin to assign before student dropdown",
+    },
+    {
+        "id": "disp-unlabelled-2",
+        "code": "UNLABELLED-2",
+        "floor": None,
+        "block": "",
+        "room_no": "",
+        "room_label": "Unlabelled point 2",
+        "lat": 12.642098,
+        "lng": 77.440801,
+        "pin_x_pct": None,
+        "pin_y_pct": None,
+        "needs_verification": 1,
+        "description": "Floor and room unknown — admin to assign before student dropdown",
+    },
+)
+
+
+def seed_default_dispensers(conn):
+    ts = now_iso()
+    inserted = 0
+    for d in DEFAULT_SURVEY_DISPENSERS:
+        existing = conn.execute(
+            "SELECT id FROM dispensers WHERE code = ?", (d["code"],)
+        ).fetchone()
+        if existing:
+            conn.execute(
+                """
+                UPDATE dispensers
+                SET floor = ?, block = ?, room_no = ?, room_label = ?,
+                    description = ?, lat = ?, lng = ?,
+                    pin_x_pct = COALESCE(pin_x_pct, ?),
+                    pin_y_pct = COALESCE(pin_y_pct, ?)
+                WHERE code = ?
+                """,
+                (
+                    d["floor"],
+                    d["block"],
+                    d["room_no"],
+                    d["room_label"],
+                    d["description"],
+                    d["lat"],
+                    d["lng"],
+                    d["pin_x_pct"],
+                    d["pin_y_pct"],
+                    d["code"],
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO dispensers (
+                    id, code, floor, block, room_no, room_label, description,
+                    lat, lng, accuracy_m, pin_x_pct, pin_y_pct,
+                    status, status_updated_at, needs_verification, is_active, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'not_verified', NULL, ?, 1, ?)
+                """,
+                (
+                    d["id"],
+                    d["code"],
+                    d["floor"],
+                    d["block"],
+                    d["room_no"],
+                    d["room_label"],
+                    d["description"],
+                    d["lat"],
+                    d["lng"],
+                    d["pin_x_pct"],
+                    d["pin_y_pct"],
+                    d["needs_verification"],
+                    ts,
+                ),
+            )
+            inserted += 1
+    return inserted
+
+
 def floor_label_text(floor):
     if floor is None:
         return "Floor unknown"
@@ -408,11 +658,40 @@ def _format_dispenser(conn, row):
         "SELECT COUNT(*) AS c FROM reports WHERE water_point_id = ? AND verification_status = 'pending'",
         (pt["id"],),
     ).fetchone()["c"]
+    latest_sr = conn.execute(
+        """
+        SELECT id, reported_status, created_at
+        FROM status_reports
+        WHERE dispenser_id = ? AND verification_status = 'pending'
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+        """,
+        (pt["id"],),
+    ).fetchone()
     open_complaints = conn.execute(
         "SELECT COUNT(*) AS c FROM complaints WHERE station_id = ? AND status NOT IN ('resolved', 'rejected')",
         (pt["id"],),
     ).fetchone()["c"]
-    computed = compute_display_status(pt, pending_reports)
+    computed = compute_display_status(pt, pending_reports + (1 if latest_sr else 0))
+
+    status_source = None
+    status_actor_at = pt["status_updated_at"]
+    is_student_reported = False
+    display_status = computed["display_status"]
+    display_label = computed["display_label"]
+
+    if latest_sr:
+        is_student_reported = True
+        status_source = "student"
+        status_actor_at = latest_sr["created_at"]
+        if latest_sr["reported_status"] == "available":
+            display_status = "available"
+            display_label = "Reported Filled (student)"
+        else:
+            display_status = "reported_pending"
+            display_label = "Reported Empty (student)"
+    elif pt["status_updated_at"]:
+        status_source = "staff"
 
     refill_row = conn.execute(
         "SELECT changed_at FROM status_history WHERE water_point_id = ? AND source = 'refilled' ORDER BY changed_at DESC, id DESC LIMIT 1",
@@ -442,9 +721,11 @@ def _format_dispenser(conn, row):
         "name": display_name,
         "description": pt.get("description"),
         "status": pt["status"],
-        "display_status": computed["display_status"],
-        "display_label": computed["display_label"],
-        "status_updated_at": pt["status_updated_at"],
+        "display_status": display_status,
+        "display_label": display_label,
+        "status_updated_at": status_actor_at,
+        "status_source": status_source,
+        "is_student_reported": is_student_reported,
         "is_stale": computed["is_stale"],
         "needs_verification": bool(pt.get("needs_verification", 0)),
         "pending_report_count": computed["pending_report_count"],
@@ -757,7 +1038,7 @@ def dismiss_report(db_path, report_id):
         conn.close()
 
 
-def mark_refilled(db_path, dispenser_id):
+def mark_refilled(db_path, dispenser_id, actor_id=None, actor_role=None):
     conn = get_connection(db_path)
     try:
         point = conn.execute(
@@ -777,8 +1058,12 @@ def mark_refilled(db_path, dispenser_id):
                 (ts, dispenser_id),
             )
             conn.execute(
-                "INSERT INTO status_history (water_point_id, old_status, new_status, changed_at, source, note) VALUES (?, ?, 'available', ?, 'refilled', ?)",
-                (dispenser_id, point["status"], ts, "Marked refilled by staff"),
+                "UPDATE status_reports SET verification_status = 'confirmed', reviewed_by = ?, reviewed_at = ? WHERE dispenser_id = ? AND verification_status = 'pending'",
+                (actor_id, ts, dispenser_id),
+            )
+            conn.execute(
+                "INSERT INTO status_history (water_point_id, old_status, new_status, changed_at, source, note, actor_id, actor_role) VALUES (?, ?, 'available', ?, 'refilled', ?, ?, ?)",
+                (dispenser_id, point["status"], ts, "Marked refilled by staff", actor_id, actor_role),
             )
 
         updated = conn.execute("SELECT * FROM dispensers WHERE id = ?", (dispenser_id,)).fetchone()
@@ -787,7 +1072,7 @@ def mark_refilled(db_path, dispenser_id):
         conn.close()
 
 
-def set_dispenser_status(db_path, dispenser_id, status, note):
+def set_dispenser_status(db_path, dispenser_id, status, note, actor_id=None, actor_role=None):
     conn = get_connection(db_path)
     try:
         point = conn.execute(
@@ -807,8 +1092,12 @@ def set_dispenser_status(db_path, dispenser_id, status, note):
                 (ts, dispenser_id),
             )
             conn.execute(
-                "INSERT INTO status_history (water_point_id, old_status, new_status, changed_at, source, note) VALUES (?, ?, ?, ?, 'staff_update', ?)",
-                (dispenser_id, point["status"], status, ts, note),
+                "UPDATE status_reports SET verification_status = 'confirmed', reviewed_by = ?, reviewed_at = ? WHERE dispenser_id = ? AND verification_status = 'pending'",
+                (actor_id, ts, dispenser_id),
+            )
+            conn.execute(
+                "INSERT INTO status_history (water_point_id, old_status, new_status, changed_at, source, note, actor_id, actor_role) VALUES (?, ?, ?, ?, 'staff_update', ?, ?, ?)",
+                (dispenser_id, point["status"], status, ts, note, actor_id, actor_role),
             )
 
         updated = conn.execute("SELECT * FROM dispensers WHERE id = ?", (dispenser_id,)).fetchone()
@@ -1432,5 +1721,137 @@ def purge_closed_complaint_media(db_path, upload_dir, retention_days=30):
                 conn.execute("DELETE FROM complaint_media WHERE id = ?", (r["id"],))
                 removed += 1
         return removed
+    finally:
+        conn.close()
+
+
+def submit_student_status_report(db_path, dispenser_id, user_id, reported_status):
+    if reported_status not in ("available", "empty"):
+        return None, "invalid_status"
+    conn = get_connection(db_path)
+    try:
+        disp = conn.execute(
+            "SELECT * FROM dispensers WHERE id = ? AND is_active = 1", (dispenser_id,)
+        ).fetchone()
+        if not disp:
+            return None, "not_found"
+
+        now_dt = datetime.now(timezone.utc)
+        ten_min_ago = (now_dt - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        one_hr_ago = (now_dt - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        recent_same = conn.execute(
+            "SELECT id FROM status_reports WHERE dispenser_id = ? AND user_id = ? AND created_at > ?",
+            (dispenser_id, user_id, ten_min_ago),
+        ).fetchone()
+        if recent_same:
+            return None, "rate_limit_dispenser"
+
+        hourly_cnt = conn.execute(
+            "SELECT COUNT(*) AS c FROM status_reports WHERE user_id = ? AND created_at > ?",
+            (user_id, one_hr_ago),
+        ).fetchone()["c"]
+        if hourly_cnt >= 20:
+            return None, "rate_limit_hourly"
+
+        ts = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO status_reports (dispenser_id, user_id, reported_status, created_at, verification_status)
+                VALUES (?, ?, ?, ?, 'pending')
+                """,
+                (dispenser_id, user_id, reported_status, ts),
+            )
+            rep_id = cur.lastrowid
+            conn.execute(
+                """
+                INSERT INTO status_history (water_point_id, old_status, new_status, changed_at, source, note, actor_id, actor_role)
+                VALUES (?, ?, ?, ?, 'student_report', ?, ?, 'student')
+                """,
+                (dispenser_id, disp["status"], reported_status, ts, f"Student reported {reported_status}", user_id),
+            )
+        return {"id": rep_id, "dispenser_id": dispenser_id, "reported_status": reported_status, "created_at": ts}, None
+    finally:
+        conn.close()
+
+
+def list_pending_status_reports(db_path):
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT sr.id, sr.dispenser_id, sr.reported_status, sr.created_at,
+                   d.code, d.floor, d.room_no, d.room_label,
+                   u.name AS student_name
+            FROM status_reports sr
+            JOIN dispensers d ON d.id = sr.dispenser_id
+            JOIN users u ON u.id = sr.user_id
+            WHERE sr.verification_status = 'pending' AND d.is_active = 1
+            ORDER BY sr.created_at DESC, sr.id DESC
+            """
+        ).fetchall()
+        out = []
+        for r in rows:
+            item = dict(r)
+            item["dispenser_name"] = f"{floor_label_text(item['floor'])} · Room {item['room_no'] or item['code']}"
+            out.append(item)
+        return out
+    finally:
+        conn.close()
+
+
+def confirm_student_status_report(db_path, report_id, staff_id, staff_role):
+    conn = get_connection(db_path)
+    try:
+        sr = conn.execute("SELECT * FROM status_reports WHERE id = ?", (report_id,)).fetchone()
+        if not sr:
+            return None, "not_found"
+        if sr["verification_status"] != "pending":
+            return None, "conflict"
+        disp = conn.execute("SELECT * FROM dispensers WHERE id = ?", (sr["dispenser_id"],)).fetchone()
+        ts = now_iso()
+        with conn:
+            conn.execute(
+                "UPDATE status_reports SET verification_status = 'confirmed', reviewed_by = ?, reviewed_at = ? WHERE dispenser_id = ? AND verification_status = 'pending'",
+                (staff_id, ts, sr["dispenser_id"]),
+            )
+            conn.execute(
+                "UPDATE dispensers SET status = ?, status_updated_at = ? WHERE id = ?",
+                (sr["reported_status"], ts, sr["dispenser_id"]),
+            )
+            conn.execute(
+                "INSERT INTO status_history (water_point_id, old_status, new_status, changed_at, source, note, actor_id, actor_role) VALUES (?, ?, ?, ?, 'report_confirmed', ?, ?, ?)",
+                (
+                    sr["dispenser_id"],
+                    disp["status"] if disp else None,
+                    sr["reported_status"],
+                    ts,
+                    f"Confirmed student report #{report_id}",
+                    staff_id,
+                    staff_role,
+                ),
+            )
+        updated = conn.execute("SELECT * FROM dispensers WHERE id = ?", (sr["dispenser_id"],)).fetchone()
+        return _format_dispenser(conn, updated), None
+    finally:
+        conn.close()
+
+
+def dismiss_student_status_report(db_path, report_id, staff_id):
+    conn = get_connection(db_path)
+    try:
+        sr = conn.execute("SELECT * FROM status_reports WHERE id = ?", (report_id,)).fetchone()
+        if not sr:
+            return None, "not_found"
+        if sr["verification_status"] != "pending":
+            return None, "conflict"
+        ts = now_iso()
+        with conn:
+            conn.execute(
+                "UPDATE status_reports SET verification_status = 'dismissed', reviewed_by = ?, reviewed_at = ? WHERE id = ?",
+                (staff_id, ts, report_id),
+            )
+        return dict(sr), None
     finally:
         conn.close()

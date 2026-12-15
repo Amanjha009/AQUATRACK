@@ -5,6 +5,9 @@
 <section class="card narrow-card">
   <h1>Error {{ code }}</h1>
   <p class="muted">{{ message }}</p>
+  {% if ref_id %}
+    <p class="small muted">Reference ID: <code>{{ ref_id }}</code></p>
+  {% endif %}
   <a href="/" class="btn btn-secondary">Return Home</a>
 </section>
 {% endblock %}
