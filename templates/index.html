@@ -43,6 +43,7 @@
   <h2 id="break-check-heading">Break Time Check</h2>
   <p class="small muted">Compares the shortest verified alternative trip against the minutes left in your break.</p>
   <form method="post" action="/">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="form-group">
       <label for="remaining-minutes">Minutes left in my break</label>
       <input id="remaining-minutes" name="remaining_minutes" type="number" min="0" max="240" step="any" required value="{{ remaining_value }}" placeholder="e.g. 8">

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Ground Staff Panel — AquaTrack{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <h1>Ground Staff Panel</h1>
+  <p class="muted">View your assigned water-point complaints and upload completion proof.</p>
+</section>
+
+<section class="card">
+  <h2>Assigned Complaints</h2>
+  {% if complaints %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Station</th>
+            <th>Category</th>
+            <th>Status</th>
+            <th>Updated</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in complaints %}
+            <tr>
+              <td>#{{ c.id }}</td>
+              <td>{{ c.station_name or c.station_id }}</td>
+              <td>{{ c.category }}</td>
+              <td>{{ c.status }}</td>
+              <td>{{ format_ist(c.updated_at) }}</td>
+              <td><a href="/complaints/{{ c.id }}" class="btn btn-secondary btn-sm">Open</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">No complaints assigned to you right now.</p>
+  {% endif %}
+</section>
+{% endblock %}

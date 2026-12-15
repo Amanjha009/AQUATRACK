@@ -12,29 +12,46 @@ from flask import (
     url_for,
 )
 
-from .auth import is_valid_token, issue_token, verify_pin
+from .auth import (
+    clear_login_throttle,
+    get_current_user,
+    hash_password,
+    is_login_throttled,
+    login_required,
+    login_user,
+    logout_user,
+    record_failed_login,
+    role_required,
+    validate_password_strength,
+    verify_password,
+)
 from .breakcheck import break_check
 from .config import get_current_break_status
 from .db import (
     clear_water_point_location,
     confirm_report,
     create_report,
+    create_user,
     create_water_point,
     dismiss_report,
     get_primary_water_point,
+    get_user_by_identifier,
     list_active_water_points,
     list_history,
     list_public_pending_reports,
     list_staff_reports,
+    list_users,
     mark_refilled,
     reset_db,
     set_point_status,
+    set_user_active,
     soft_delete_water_point,
     update_water_point,
 )
 from .live import publish_change
 from .validate import (
     RateLimiter,
+    clean_str,
     parse_positive_int,
     sanitize_csv_cell,
     validate_report,
@@ -45,7 +62,6 @@ from .validate import (
 web_bp = Blueprint("web", __name__)
 IST = timezone(timedelta(hours=5, minutes=30))
 _web_report_limiter = RateLimiter(max_attempts=5, window_seconds=10 * 60)
-_web_login_limiter = RateLimiter(max_attempts=5, window_seconds=10 * 60)
 
 
 def format_ist(iso_str):
@@ -78,9 +94,259 @@ def _derive_bucket_status(primary):
     return "unknown"
 
 
+def _redirect_for_role(role):
+    if role == "ground_staff":
+        return redirect(url_for("web.admin_ground"))
+    if role in ("manager", "admin"):
+        return redirect(url_for("web.admin_manager"))
+    return redirect(url_for("web.home"))
+
+
+@web_bp.route("/login", methods=["GET", "POST"])
+def login_page():
+    user = get_current_user()
+    if user:
+        return _redirect_for_role(user["role"])
+
+    db_path = current_app.config["DB_PATH"]
+    error_msg = None
+    signup_error = None
+    mode = request.args.get("mode", "login")
+    if request.method == "POST":
+        action = request.form.get("action", "login")
+        if action == "signup":
+            mode = "signup"
+            name = clean_str(request.form.get("name"))
+            identifier = clean_str(request.form.get("identifier"))
+            password = request.form.get("password", "")
+            confirm_pw = request.form.get("confirm_password", "")
+            consent = request.form.get("privacy_consent") == "on"
+
+            if not name or len(name) < 2 or len(name) > 80:
+                signup_error = "Name must be between 2 and 80 characters."
+            elif not identifier or len(identifier) < 3 or len(identifier) > 80:
+                signup_error = "Roll number or email must be between 3 and 80 characters."
+            elif not consent:
+                signup_error = "Please acknowledge the privacy notice to create an account."
+            elif password != confirm_pw:
+                signup_error = "Passwords do not match."
+            else:
+                pw_err = validate_password_strength(password)
+                if pw_err:
+                    signup_error = pw_err
+                else:
+                    created, db_err = create_user(
+                        db_path, "student", name, identifier, hash_password(password)
+                    )
+                    if db_err == "duplicate":
+                        signup_error = "An account with that roll number or email already exists."
+                    else:
+                        login_user(db_path, created)
+                        return redirect(url_for("web.home"))
+            return render_template(
+                "login.html",
+                active_page="login",
+                mode=mode,
+                error_msg=error_msg,
+                signup_error=signup_error,
+            ), 400
+        else:
+            identifier = clean_str(request.form.get("identifier")) or ""
+            password = request.form.get("password", "")
+            ip = request.remote_addr or "local"
+            throttled, wait_s = is_login_throttled(db_path, ip, identifier)
+            if throttled:
+                error_msg = f"Too many failed attempts. Try again in {wait_s} seconds."
+                return render_template(
+                    "login.html",
+                    active_page="login",
+                    mode="login",
+                    error_msg=error_msg,
+                    signup_error=signup_error,
+                ), 429
+
+            found = get_user_by_identifier(db_path, identifier)
+            if (
+                not found
+                or not found["is_active"]
+                or found["role"] != "student"
+                or not verify_password(found["password_hash"], password)
+            ):
+                record_failed_login(db_path, ip, identifier)
+                error_msg = "Invalid credentials."
+                return render_template(
+                    "login.html",
+                    active_page="login",
+                    mode="login",
+                    error_msg=error_msg,
+                    signup_error=signup_error,
+                ), 401
+
+            clear_login_throttle(db_path, ip, identifier)
+            login_user(db_path, found)
+            return redirect(url_for("web.home"))
+
+    return render_template(
+        "login.html",
+        active_page="login",
+        mode=mode,
+        error_msg=error_msg,
+        signup_error=signup_error,
+    )
+
+
+@web_bp.post("/logout")
+@login_required
+def logout_page():
+    logout_user(current_app.config["DB_PATH"])
+    return redirect(url_for("web.login_page"))
+
+
+@web_bp.route("/admin/login", methods=["GET", "POST"])
+def admin_login():
+    user = get_current_user()
+    if user:
+        if user["role"] == "student":
+            return render_template("403.html", active_page=""), 403
+        return _redirect_for_role(user["role"])
+
+    db_path = current_app.config["DB_PATH"]
+    error_msg = None
+    if request.method == "POST":
+        identifier = clean_str(request.form.get("identifier")) or ""
+        password = request.form.get("password", "")
+        ip = request.remote_addr or "local"
+        throttled, wait_s = is_login_throttled(db_path, ip, identifier)
+        if throttled:
+            error_msg = f"Too many failed attempts. Try again in {wait_s} seconds."
+            return render_template("admin_login.html", active_page="", error_msg=error_msg), 429
+
+        found = get_user_by_identifier(db_path, identifier)
+        if (
+            not found
+            or not found["is_active"]
+            or found["role"] not in ("ground_staff", "manager", "admin")
+            or not verify_password(found["password_hash"], password)
+        ):
+            record_failed_login(db_path, ip, identifier)
+            error_msg = "Invalid credentials."
+            return render_template("admin_login.html", active_page="", error_msg=error_msg), 401
+
+        clear_login_throttle(db_path, ip, identifier)
+        login_user(db_path, found)
+        return _redirect_for_role(found["role"])
+
+    return render_template("admin_login.html", active_page="", error_msg=error_msg)
+
+
+@web_bp.post("/admin/logout")
+@login_required
+def admin_logout():
+    logout_user(current_app.config["DB_PATH"])
+    return redirect(url_for("web.admin_login"))
+
+
+@web_bp.route("/admin/ground", methods=["GET", "POST"])
+@role_required("ground_staff", "manager", "admin")
+def admin_ground():
+    db_path = current_app.config["DB_PATH"]
+    points = list_active_water_points(db_path)
+    return render_template(
+        "admin_ground.html",
+        active_page="ground",
+        points=points,
+        format_ist=format_ist,
+    )
+
+
+@web_bp.route("/admin/manager", methods=["GET", "POST"])
+@role_required("manager", "admin")
+def admin_manager():
+    db_path = current_app.config["DB_PATH"]
+    points = list_active_water_points(db_path)
+    pending = list_staff_reports(db_path, "pending")
+    history = list_history(db_path)
+    ground_users = list_users(db_path, role="ground_staff")
+    return render_template(
+        "admin_manager.html",
+        active_page="manager",
+        points=points,
+        pending=pending,
+        history=history,
+        ground_users=ground_users,
+        format_ist=format_ist,
+    )
+
+
+@web_bp.route("/admin/users", methods=["GET", "POST"])
+@role_required("admin")
+def admin_users():
+    db_path = current_app.config["DB_PATH"]
+    error_msg = None
+    success_msg = None
+    if request.method == "POST":
+        action = request.form.get("action", "")
+        if action == "create_user":
+            name = clean_str(request.form.get("name"))
+            identifier = clean_str(request.form.get("identifier"))
+            role = clean_str(request.form.get("role"))
+            password = request.form.get("password", "")
+            if role not in ("ground_staff", "manager", "admin"):
+                error_msg = "Role must be ground_staff, manager, or admin."
+            elif not name or len(name) < 2 or len(name) > 80:
+                error_msg = "Name must be between 2 and 80 characters."
+            elif not identifier or len(identifier) < 3 or len(identifier) > 80:
+                error_msg = "Identifier must be between 3 and 80 characters."
+            else:
+                pw_err = validate_password_strength(password)
+                if pw_err:
+                    error_msg = pw_err
+                else:
+                    created, db_err = create_user(
+                        db_path, role, name, identifier, hash_password(password)
+                    )
+                    if db_err == "duplicate":
+                        error_msg = "A user with that identifier already exists."
+                    else:
+                        success_msg = f"Created {role} account for {created['name']}."
+        elif action == "toggle_active":
+            uid = parse_positive_int(request.form.get("user_id"))
+            active = request.form.get("is_active") == "1"
+            me = get_current_user()
+            if uid is None:
+                error_msg = "Invalid user ID."
+            elif uid == me["id"] and not active:
+                error_msg = "You cannot deactivate your own account."
+            elif set_user_active(db_path, uid, active):
+                success_msg = "Updated user status."
+            else:
+                error_msg = "User not found."
+
+    users = list_users(db_path)
+    return render_template(
+        "admin_users.html",
+        active_page="users",
+        users=users,
+        error_msg=error_msg,
+        success_msg=success_msg,
+        format_ist=format_ist,
+    )
+
+
 @web_bp.route("/", methods=["GET", "POST"])
 @web_bp.route("/index.html", methods=["GET", "POST"])
 def home():
+    user = get_current_user()
+    if not user:
+        if request.method == "POST":
+            return redirect(url_for("web.login_page"))
+        return render_template(
+            "login.html",
+            active_page="login",
+            mode="login",
+            error_msg=None,
+            signup_error=None,
+        )
     db_path = current_app.config["DB_PATH"]
     primary = get_primary_water_point(db_path)
     breaks_info = get_current_break_status()
@@ -163,6 +429,7 @@ def home():
 
 @web_bp.get("/find.html")
 @web_bp.get("/find")
+@login_required
 def find_water():
     db_path = current_app.config["DB_PATH"]
     primary = get_primary_water_point(db_path)
@@ -193,6 +460,7 @@ def find_water():
 
 @web_bp.route("/report.html", methods=["GET", "POST"])
 @web_bp.route("/report", methods=["GET", "POST"])
+@login_required
 def report_page():
     db_path = current_app.config["DB_PATH"]
     points = list_active_water_points(db_path)
@@ -241,12 +509,14 @@ def report_page():
 
 @web_bp.get("/about.html")
 @web_bp.get("/about")
+@login_required
 def about_page():
     return render_template("about.html", active_page="about")
 
 
 @web_bp.get("/map.html")
 @web_bp.get("/map")
+@login_required
 def map_page():
     db_path = current_app.config["DB_PATH"]
     points = list_active_water_points(db_path)
@@ -266,17 +536,6 @@ def map_page():
     )
 
 
-def _staff_authenticated():
-    db_path = current_app.config["DB_PATH"]
-    token = session.get("staff_token", "")
-    if not token:
-        return False
-    if not is_valid_token(db_path, token):
-        session.pop("staff_token", None)
-        return False
-    return True
-
-
 def _parse_opt_float(raw):
     s = str(raw or "").strip()
     if not s:
@@ -286,34 +545,19 @@ def _parse_opt_float(raw):
 
 @web_bp.route("/staff.html", methods=["GET", "POST"])
 @web_bp.route("/staff", methods=["GET", "POST"])
+@role_required("manager", "admin")
 def staff_page():
     db_path = current_app.config["DB_PATH"]
+    user = get_current_user()
     error_msg = None
     success_msg = None
 
     if request.method == "POST":
         action = request.form.get("action", "")
 
-        if action == "login" or (not action and "pin" in request.form):
-            client_key = request.remote_addr or "local"
-            if _web_login_limiter.is_limited(client_key):
-                error_msg = "Too many attempts. Try again in a few minutes."
-            else:
-                pin = request.form.get("pin", "")
-                if not verify_pin(pin):
-                    _web_login_limiter.record(client_key)
-                    error_msg = "Incorrect PIN"
-                else:
-                    _web_login_limiter.reset(client_key)
-                    session["staff_token"] = issue_token(db_path)["token"]
-                    return redirect(url_for("web.staff_page"))
-
-        elif action == "logout":
-            session.pop("staff_token", None)
-            return redirect(url_for("web.staff_page"))
-
-        elif not _staff_authenticated():
-            error_msg = "Session expired. Please sign in again."
+        if action == "logout":
+            logout_user(db_path)
+            return redirect(url_for("web.admin_login"))
 
         elif action == "confirm_report":
             rid = parse_positive_int(request.form.get("report_id"))
@@ -432,6 +676,8 @@ def staff_page():
                 success_msg = "Water point deactivated."
 
         elif action == "load_demo":
+            if user["role"] != "admin" or current_app.config.get("APP_ENV") == "production":
+                return render_template("403.html", active_page=""), 403
             existing_demo = any(
                 p["is_demo"] for p in list_active_water_points(db_path)
             )
@@ -463,20 +709,20 @@ def staff_page():
             success_msg = "Loaded [DEMO] 2nd Floor Cooler (7 min round trip) and set Classroom 301 to Empty."
 
         elif action == "reset_clean":
+            if user["role"] != "admin" or current_app.config.get("APP_ENV") == "production":
+                return render_template("403.html", active_page=""), 403
             reset_db(db_path)
             publish_change("wp-301")
             success_msg = "Reset database to clean state (only Classroom 301 as Not Verified)."
 
-    logged_in = _staff_authenticated()
-    pending = list_staff_reports(db_path, "pending") if logged_in else []
-    points = list_active_water_points(db_path) if logged_in else []
-    history = list_history(db_path) if logged_in else []
+    pending = list_staff_reports(db_path, "pending")
+    points = list_active_water_points(db_path)
+    history = list_history(db_path)
 
     return render_template(
         "staff.html",
         active_page="staff",
-        logged_in=logged_in,
-        staff_token=session.get("staff_token", ""),
+        logged_in=True,
         pending=pending,
         points=points,
         history=history,
@@ -487,15 +733,15 @@ def staff_page():
 
 
 @web_bp.post("/staff/logout")
+@role_required("manager", "admin")
 def staff_logout_web():
-    session.pop("staff_token", None)
-    return redirect(url_for("web.staff_page"))
+    logout_user(current_app.config["DB_PATH"])
+    return redirect(url_for("web.admin_login"))
 
 
 @web_bp.get("/staff/history.csv")
+@role_required("manager", "admin")
 def staff_history_csv_web():
-    if not _staff_authenticated():
-        return redirect(url_for("web.staff_page"))
     rows = list_history(current_app.config["DB_PATH"])
     buf = io.StringIO()
     writer = csv.writer(buf)

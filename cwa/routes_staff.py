@@ -2,7 +2,7 @@ import csv
 import io
 from flask import Blueprint, Response, current_app, jsonify, request
 
-from .auth import issue_token, require_staff, verify_pin
+from .auth import role_required
 from .live import publish_change
 from .db import (
     clear_water_point_location,
@@ -17,48 +17,23 @@ from .db import (
     update_water_point,
 )
 from .validate import (
-    RateLimiter,
     sanitize_csv_cell,
-    validate_pin,
     validate_status_update,
     validate_water_point,
 )
 
 staff_bp = Blueprint("staff_api", __name__, url_prefix="/api/staff")
-_login_limiter = RateLimiter(max_attempts=5, window_seconds=10 * 60)
-
-
-@staff_bp.post("/login")
-def login():
-    client_key = request.remote_addr or "local"
-    if _login_limiter.is_limited(client_key):
-        return (
-            jsonify({"error": "Too many attempts. Try again in a few minutes."}),
-            429,
-        )
-
-    body = request.get_json(silent=False)
-    payload, err = validate_pin(body)
-    if err:
-        return jsonify({"error": err}), 400
-
-    if not verify_pin(payload["pin"]):
-        _login_limiter.record(client_key)
-        return jsonify({"error": "Incorrect PIN"}), 401
-
-    _login_limiter.reset(client_key)
-    return jsonify(issue_token(current_app.config["DB_PATH"]))
 
 
 @staff_bp.get("/reports")
-@require_staff
+@role_required("manager", "admin")
 def staff_reports():
     verification = "all" if request.args.get("verification") == "all" else "pending"
     return jsonify(list_staff_reports(current_app.config["DB_PATH"], verification))
 
 
 @staff_bp.post("/reports/<int:report_id>/confirm")
-@require_staff
+@role_required("manager", "admin")
 def staff_confirm_report(report_id):
     point, err = confirm_report(current_app.config["DB_PATH"], report_id)
     if err == "not_found":
@@ -70,7 +45,7 @@ def staff_confirm_report(report_id):
 
 
 @staff_bp.post("/reports/<int:report_id>/dismiss")
-@require_staff
+@role_required("manager", "admin")
 def staff_dismiss_report(report_id):
     report, err = dismiss_report(current_app.config["DB_PATH"], report_id)
     if err == "not_found":
@@ -82,7 +57,7 @@ def staff_dismiss_report(report_id):
 
 
 @staff_bp.post("/water-points/<wp_id>/refilled")
-@require_staff
+@role_required("ground_staff", "manager", "admin")
 def staff_mark_refilled(wp_id):
     point, err = mark_refilled(current_app.config["DB_PATH"], wp_id)
     if err == "not_found":
@@ -92,7 +67,7 @@ def staff_mark_refilled(wp_id):
 
 
 @staff_bp.patch("/water-points/<wp_id>/status")
-@require_staff
+@role_required("ground_staff", "manager", "admin")
 def staff_set_status(wp_id):
     body = request.get_json(silent=False)
     payload, err = validate_status_update(body)
@@ -109,7 +84,7 @@ def staff_set_status(wp_id):
 
 
 @staff_bp.post("/water-points")
-@require_staff
+@role_required("manager", "admin")
 def staff_create_water_point():
     body = request.get_json(silent=False)
     payload, err = validate_water_point(body, require_verification=True)
@@ -122,7 +97,7 @@ def staff_create_water_point():
 
 
 @staff_bp.put("/water-points/<wp_id>")
-@require_staff
+@role_required("manager", "admin")
 def staff_update_water_point(wp_id):
     body = request.get_json(silent=False)
     payload, err = validate_water_point(body, require_verification=False)
@@ -137,7 +112,7 @@ def staff_update_water_point(wp_id):
 
 
 @staff_bp.delete("/water-points/<wp_id>")
-@require_staff
+@role_required("manager", "admin")
 def staff_delete_water_point(wp_id):
     err = soft_delete_water_point(current_app.config["DB_PATH"], wp_id)
     if err == "not_found":
@@ -149,7 +124,7 @@ def staff_delete_water_point(wp_id):
 
 
 @staff_bp.delete("/water-points/<wp_id>/location")
-@require_staff
+@role_required("manager", "admin")
 def staff_clear_location(wp_id):
     point, db_err = clear_water_point_location(current_app.config["DB_PATH"], wp_id)
     if db_err == "not_found":
@@ -159,14 +134,14 @@ def staff_clear_location(wp_id):
 
 
 @staff_bp.get("/history")
-@require_staff
+@role_required("manager", "admin")
 def staff_history():
     wp_id = request.args.get("water_point_id") or None
     return jsonify(list_history(current_app.config["DB_PATH"], wp_id))
 
 
 @staff_bp.get("/history.csv")
-@require_staff
+@role_required("manager", "admin")
 def staff_history_csv():
     wp_id = request.args.get("water_point_id") or None
     rows = list_history(current_app.config["DB_PATH"], wp_id)

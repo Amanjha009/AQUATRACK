@@ -1,7 +1,7 @@
 import os
 import secrets
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from .status import compute_display_status
 
@@ -50,6 +50,36 @@ def init_db(db_path):
                     position_source TEXT NULL,
                     position_set_at TEXT NULL,
                     created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS schema_version (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    role TEXT NOT NULL CHECK (role IN ('student', 'ground_staff', 'manager', 'admin')),
+                    name TEXT NOT NULL,
+                    identifier TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    last_login_at TEXT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS user_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS login_attempts (
+                    key TEXT PRIMARY KEY,
+                    fail_count INTEGER NOT NULL DEFAULT 0,
+                    first_fail_at TEXT NOT NULL,
+                    locked_until TEXT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS staff_sessions (
@@ -105,8 +135,17 @@ def init_db(db_path):
             if "position_set_at" not in cols:
                 conn.execute("ALTER TABLE water_points ADD COLUMN position_set_at TEXT NULL")
             _seed_primary_if_empty(conn)
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (1, ?)",
+                (now_iso(),),
+            )
     finally:
         conn.close()
+    try:
+        if os.path.exists(db_path):
+            os.chmod(db_path, 0o600)
+    except OSError:
+        pass
 
 
 def _seed_primary_if_empty(conn):
@@ -152,8 +191,17 @@ def reset_db(db_path):
             conn.execute("DELETE FROM reports")
             conn.execute("DELETE FROM water_points")
             _seed_primary_if_empty(conn)
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (1, ?)",
+                (now_iso(),),
+            )
     finally:
         conn.close()
+    try:
+        if os.path.exists(db_path):
+            os.chmod(db_path, 0o600)
+    except OSError:
+        pass
 
 
 def _format_point(conn, row):
@@ -661,5 +709,225 @@ def is_staff_session_valid(db_path, token_hash, now_str):
                 conn.execute("DELETE FROM staff_sessions WHERE token_hash = ?", (token_hash,))
             return False
         return True
+    finally:
+        conn.close()
+
+
+# --- Users, Sessions, and Login Throttling ---
+
+
+def create_user(db_path, role, name, identifier, password_hash):
+    conn = get_connection(db_path)
+    try:
+        norm_id = identifier.strip().lower()
+        existing = conn.execute(
+            "SELECT id FROM users WHERE lower(identifier) = ?", (norm_id,)
+        ).fetchone()
+        if existing:
+            return None, "duplicate"
+        ts = now_iso()
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT INTO users (role, name, identifier, password_hash, is_active, created_at)
+                VALUES (?, ?, ?, ?, 1, ?)
+                """,
+                (role, name.strip(), norm_id, password_hash, ts),
+            )
+            uid = cur.lastrowid
+        row = conn.execute(
+            "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        return dict(row), None
+    finally:
+        conn.close()
+
+
+def get_user_by_identifier(db_path, identifier):
+    conn = get_connection(db_path)
+    try:
+        norm_id = str(identifier or "").strip().lower()
+        row = conn.execute(
+            "SELECT * FROM users WHERE lower(identifier) = ?", (norm_id,)
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_user_by_id(db_path, user_id):
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def list_users(db_path, role=None):
+    conn = get_connection(db_path)
+    try:
+        if role:
+            rows = conn.execute(
+                "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users WHERE role = ? ORDER BY id ASC",
+                (role,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, role, name, identifier, is_active, created_at, last_login_at FROM users ORDER BY role ASC, id ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def set_user_active(db_path, user_id, is_active):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            cur = conn.execute(
+                "UPDATE users SET is_active = ? WHERE id = ?",
+                (1 if is_active else 0, user_id),
+            )
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def create_user_session(db_path, session_id_hash, user_id, created_at, expires_at):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM user_sessions WHERE expires_at <= ?", (created_at,))
+            conn.execute(
+                "INSERT INTO user_sessions (session_id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                (session_id_hash, user_id, created_at, expires_at),
+            )
+            conn.execute(
+                "UPDATE users SET last_login_at = ? WHERE id = ?",
+                (created_at, user_id),
+            )
+    finally:
+        conn.close()
+
+
+def get_user_by_session(db_path, session_id_hash, now_str):
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT u.id, u.role, u.name, u.identifier, u.is_active, s.expires_at
+            FROM user_sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.session_id = ?
+            """,
+            (session_id_hash,),
+        ).fetchone()
+        if not row:
+            return None
+        if row["expires_at"] <= now_str or not row["is_active"]:
+            with conn:
+                conn.execute("DELETE FROM user_sessions WHERE session_id = ?", (session_id_hash,))
+            return None
+        return {
+            "id": row["id"],
+            "role": row["role"],
+            "name": row["name"],
+            "identifier": row["identifier"],
+            "is_active": bool(row["is_active"]),
+        }
+    finally:
+        conn.close()
+
+
+def revoke_user_session(db_path, session_id_hash):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM user_sessions WHERE session_id = ?", (session_id_hash,))
+    finally:
+        conn.close()
+
+
+def purge_expired_sessions(db_path, now_str):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM user_sessions WHERE expires_at <= ?", (now_str,))
+    finally:
+        conn.close()
+
+
+def check_login_throttle(db_path, key):
+    """Returns (is_locked, retry_after_seconds)."""
+    conn = get_connection(db_path)
+    try:
+        row = conn.execute(
+            "SELECT fail_count, first_fail_at, locked_until FROM login_attempts WHERE key = ?",
+            (key,),
+        ).fetchone()
+        if not row or not row["locked_until"]:
+            return False, 0
+        now_dt = datetime.now(timezone.utc)
+        locked_dt = datetime.fromisoformat(row["locked_until"].replace("Z", "+00:00"))
+        if now_dt < locked_dt:
+            return True, max(1, int((locked_dt - now_dt).total_seconds()))
+        return False, 0
+    finally:
+        conn.close()
+
+
+def record_login_failure(db_path, key, threshold=5, window_seconds=600):
+    conn = get_connection(db_path)
+    try:
+        now_dt = datetime.now(timezone.utc)
+        now_str = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        row = conn.execute(
+            "SELECT fail_count, first_fail_at FROM login_attempts WHERE key = ?",
+            (key,),
+        ).fetchone()
+
+        if row:
+            first_dt = datetime.fromisoformat(row["first_fail_at"].replace("Z", "+00:00"))
+            if (now_dt - first_dt).total_seconds() > window_seconds:
+                fail_count = 1
+                first_str = now_str
+            else:
+                fail_count = row["fail_count"] + 1
+                first_str = row["first_fail_at"]
+        else:
+            fail_count = 1
+            first_str = now_str
+
+        locked_until = None
+        if fail_count >= threshold:
+            lock_secs = min(60 * (2 ** (fail_count - threshold)), 3600)
+            locked_until = (now_dt + timedelta(seconds=lock_secs)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO login_attempts (key, fail_count, first_fail_at, locked_until)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    fail_count = excluded.fail_count,
+                    first_fail_at = excluded.first_fail_at,
+                    locked_until = excluded.locked_until
+                """,
+                (key, fail_count, first_str, locked_until),
+            )
+    finally:
+        conn.close()
+
+
+def reset_login_throttle(db_path, key):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute("DELETE FROM login_attempts WHERE key = ?", (key,))
     finally:
         conn.close()

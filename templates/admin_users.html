@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}User Management — AquaTrack{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <h1>User Management (Admin)</h1>
+  <p class="muted">Create ground staff and manager accounts, or activate/deactivate existing users.</p>
+</section>
+
+{% if error_msg %}
+  <div class="banner banner-error mb-16">{{ error_msg }}</div>
+{% endif %}
+{% if success_msg %}
+  <div class="banner banner-success mb-16">{{ success_msg }}</div>
+{% endif %}
+
+<section class="card">
+  <h2>Create Staff / Manager Account</h2>
+  <form method="post" action="/admin/users">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="create_user">
+    <div class="grid-2">
+      <div class="form-group">
+        <label for="u-name">Full name</label>
+        <input id="u-name" name="name" type="text" required minlength="2" maxlength="80">
+      </div>
+      <div class="form-group">
+        <label for="u-id">Staff ID or email</label>
+        <input id="u-id" name="identifier" type="text" required minlength="3" maxlength="80">
+      </div>
+      <div class="form-group">
+        <label for="u-role">Role</label>
+        <select id="u-role" name="role" required>
+          <option value="ground_staff">Ground Staff</option>
+          <option value="manager">Manager</option>
+          <option value="admin">Admin</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="u-pw">Password (min 10 chars)</label>
+        <input id="u-pw" name="password" type="password" required minlength="10" maxlength="128">
+      </div>
+    </div>
+    <button type="submit" class="btn btn-primary">Create Account</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>All Users</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Name</th>
+          <th>Identifier</th>
+          <th>Role</th>
+          <th>Status</th>
+          <th>Last Login</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+          <tr>
+            <td>{{ u.id }}</td>
+            <td>{{ u.name }}</td>
+            <td>{{ u.identifier }}</td>
+            <td>{{ u.role }}</td>
+            <td>{{ 'Active' if u.is_active else 'Disabled' }}</td>
+            <td>{{ format_ist(u.last_login_at) }}</td>
+            <td>
+              <form method="post" action="/admin/users">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="toggle_active">
+                <input type="hidden" name="user_id" value="{{ u.id }}">
+                <input type="hidden" name="is_active" value="{{ '0' if u.is_active else '1' }}">
+                <button type="submit" class="btn btn-secondary btn-sm">
+                  {{ 'Disable' if u.is_active else 'Enable' }}
+                </button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

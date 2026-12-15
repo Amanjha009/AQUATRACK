@@ -20,6 +20,7 @@
   {% endif %}
 
   <form method="post" action="/report.html">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="form-group">
       <label for="water-point-select">Water point</label>
       <select id="water-point-select" name="water_point_id" required>
