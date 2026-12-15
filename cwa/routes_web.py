@@ -30,15 +30,18 @@ from .auth import (
 from .db import (
     confirm_dispenser_verification,
     confirm_report,
+    confirm_student_status_report,
     create_dispenser,
     create_report,
     create_user,
     dismiss_report,
+    dismiss_student_status_report,
     get_user_by_identifier,
     get_user_by_phone,
     list_active_dispensers,
     list_complaints,
     list_history,
+    list_pending_status_reports,
     list_public_pending_reports,
     list_staff_reports,
     list_users,
@@ -47,6 +50,7 @@ from .db import (
     set_dispenser_status,
     set_user_active,
     soft_delete_dispenser,
+    submit_student_status_report,
     update_dispenser,
     update_dispenser_pin,
 )
@@ -89,12 +93,31 @@ def format_ist(iso_str):
         return iso_str
 
 
+def format_relative_ist(iso_str):
+    if not iso_str:
+        return "Never updated"
+    try:
+        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+        mins = max(0, int((datetime.now(timezone.utc) - dt).total_seconds() // 60))
+        if mins < 1:
+            rel = "just now"
+        elif mins < 60:
+            rel = f"{mins} min ago"
+        elif mins < 24 * 60:
+            rel = f"{mins // 60} h ago"
+        else:
+            rel = f"{mins // (24 * 60)} d ago"
+        return f"{rel} ({dt.astimezone(IST).strftime('%d %b, %I:%M %p IST')})"
+    except ValueError:
+        return iso_str
+
+
 def _redirect_for_role(role):
     if role == "ground_staff":
         return redirect(url_for("web.admin_ground"))
     if role in ("manager", "admin"):
         return redirect(url_for("web.admin_manager"))
-    return redirect(url_for("web.floors_page"))
+    return redirect(url_for("web.water_page"))
 
 
 @web_bp.route("/signup", methods=["GET", "POST"])
@@ -138,7 +161,7 @@ def signup_page():
                     signup_error = "An account with that campus email already exists."
                 else:
                     login_user(db_path, created)
-                    resp = redirect(url_for("web.floors_page"))
+                    resp = redirect(url_for("web.water_page"))
                     return set_has_account_cookie(resp)
 
         return render_template(
@@ -218,7 +241,7 @@ def login_page():
 
         clear_login_throttle(db_path, ip, norm_email)
         login_user(db_path, found)
-        dest = next_url if is_safe_next_url(next_url) else url_for("web.floors_page")
+        dest = next_url if is_safe_next_url(next_url) else url_for("web.water_page")
         resp = redirect(dest)
         return set_has_account_cookie(resp)
 
@@ -318,10 +341,179 @@ def home():
     return _redirect_for_role(user["role"])
 
 
+def _filter_and_sort_dispensers(dispensers, q, floor_val, status_val, available_only, my_floor_val):
+    my_fl = None
+    if my_floor_val != "":
+        try:
+            mf = int(my_floor_val)
+            if 0 <= mf <= 4:
+                my_fl = mf
+        except ValueError:
+            pass
+
+    def _sort_key(d):
+        fl = d["floor"] if d["floor"] is not None else 99
+        if my_fl is not None:
+            return (abs(fl - my_fl), fl, d["room_no"] or d["code"])
+        return (fl, d["room_no"] or d["code"])
+
+    ordered = sorted(dispensers, key=_sort_key)
+    q_low = (q or "").strip().lower()
+    fl_filter = None
+    if floor_val != "":
+        try:
+            fi = int(floor_val)
+            if 0 <= fi <= 4:
+                fl_filter = fi
+        except ValueError:
+            pass
+
+    results = []
+    for d in ordered:
+        if fl_filter is not None and d["floor"] != fl_filter:
+            continue
+        if status_val and d["display_status"] != status_val:
+            continue
+        if available_only and d["display_status"] != "available":
+            continue
+        if q_low:
+            hay = " ".join(
+                [
+                    str(d.get("room_no") or ""),
+                    str(d.get("floor_label") or ""),
+                    str(d.get("block") or ""),
+                    str(d.get("room_label") or ""),
+                    str(d.get("code") or ""),
+                    str(d.get("description") or ""),
+                ]
+            ).lower()
+            if q_low not in hay:
+                continue
+        results.append(d)
+
+    suggestions = ordered[:5] if not results else []
+    return results, suggestions
+
+
 @web_bp.get("/water")
 @login_required
 def water_page():
-    return redirect(url_for("web.floors_page"))
+    db_path = current_app.config["DB_PATH"]
+    q = clean_str(request.args.get("q")) or ""
+    floor_val = clean_str(request.args.get("floor")) or ""
+    status_val = clean_str(request.args.get("status")) or ""
+    available_only = request.args.get("available_only") == "1"
+    my_floor_val = clean_str(request.args.get("my_floor")) or ""
+
+    all_placed = list_active_dispensers(db_path, placed_only=True)
+    results, suggestions = _filter_and_sort_dispensers(
+        all_placed, q, floor_val, status_val, available_only, my_floor_val
+    )
+    return render_template(
+        "water.html",
+        active_page="water",
+        results=results,
+        suggestions=suggestions,
+        q=q,
+        floor_val=floor_val,
+        status_val=status_val,
+        available_only=available_only,
+        my_floor_val=my_floor_val,
+        error_msg=request.args.get("err"),
+        success_msg=request.args.get("ok"),
+        format_relative_ist=format_relative_ist,
+    )
+
+
+@web_bp.post("/water/<dispenser_id>/status")
+@login_required
+def water_status_post(dispenser_id):
+    db_path = current_app.config["DB_PATH"]
+    user = get_current_user()
+    new_status = clean_str(request.form.get("status")) or ""
+    next_dest = request.form.get("next", "")
+
+    if new_status not in ("available", "empty"):
+        return redirect(url_for("web.water_page", err="Invalid status value."))
+
+    if user["role"] == "student":
+        _, err = submit_student_status_report(db_path, dispenser_id, user["id"], new_status)
+        if err == "not_found":
+            abort(404)
+        if err in ("rate_limit_dispenser", "rate_limit_hourly"):
+            msg = (
+                "You already updated this dispenser in the last 10 minutes. Please wait before reporting again."
+                if err == "rate_limit_dispenser"
+                else "Hourly report limit (20/hour) reached. Please try again later."
+            )
+            all_placed = list_active_dispensers(db_path, placed_only=True)
+            results, suggestions = _filter_and_sort_dispensers(all_placed, "", "", "", False, "")
+            return (
+                render_template(
+                    "water.html",
+                    active_page="water",
+                    results=results,
+                    suggestions=suggestions,
+                    q="",
+                    floor_val="",
+                    status_val="",
+                    available_only=False,
+                    my_floor_val="",
+                    error_msg=msg,
+                    success_msg=None,
+                    format_relative_ist=format_relative_ist,
+                ),
+                429,
+            )
+        publish_change(dispenser_id)
+        ok_msg = "Thanks! Status updated (student-reported, awaiting staff confirmation)."
+    else:
+        _, err = set_dispenser_status(
+            db_path,
+            dispenser_id,
+            new_status,
+            "Updated by staff",
+            actor_id=user["id"],
+            actor_role=user["role"],
+        )
+        if err == "not_found":
+            abort(404)
+        publish_change(dispenser_id)
+        ok_msg = "Confirmed status updated."
+
+    if next_dest == "floors":
+        return redirect(url_for("web.floors_page"))
+    return redirect(url_for("web.water_page", ok=ok_msg))
+
+
+@web_bp.post("/admin/status-reports/<int:report_id>/confirm")
+@role_required("ground_staff", "manager", "admin")
+def admin_confirm_status_report(report_id):
+    db_path = current_app.config["DB_PATH"]
+    user = get_current_user()
+    pt, err = confirm_student_status_report(db_path, report_id, user["id"], user["role"])
+    if err == "not_found":
+        abort(404)
+    if pt:
+        publish_change(pt["id"], pt["status_updated_at"])
+    dest = request.form.get("next", "")
+    if dest == "dispensers":
+        return redirect(url_for("web.staff_page"))
+    return redirect(url_for("web.admin_ground"))
+
+
+@web_bp.post("/admin/status-reports/<int:report_id>/dismiss")
+@role_required("ground_staff", "manager", "admin")
+def admin_dismiss_status_report(report_id):
+    db_path = current_app.config["DB_PATH"]
+    user = get_current_user()
+    _, err = dismiss_student_status_report(db_path, report_id, user["id"])
+    if err == "not_found":
+        abort(404)
+    dest = request.form.get("next", "")
+    if dest == "dispensers":
+        return redirect(url_for("web.staff_page"))
+    return redirect(url_for("web.admin_ground"))
 
 
 @web_bp.get("/floors")
@@ -367,11 +559,13 @@ def admin_ground():
         if user["role"] == "ground_staff"
         else list_complaints(db_path)
     )
+    pending_sr = list_pending_status_reports(db_path)
     return render_template(
         "admin_ground.html",
         active_page="ground",
         points=points,
         complaints=complaints,
+        pending_status_reports=pending_sr,
         format_ist=format_ist,
     )
 
@@ -616,6 +810,7 @@ def staff_page():
             success_msg = "Reset database to clean state."
 
     pending = list_staff_reports(db_path, "pending")
+    pending_sr = list_pending_status_reports(db_path)
     points = list_active_dispensers(db_path)
     history = list_history(db_path)
 
@@ -624,6 +819,7 @@ def staff_page():
         active_page="staff",
         logged_in=True,
         pending=pending,
+        pending_status_reports=pending_sr,
         points=points,
         history=history,
         floor_plans=FLOOR_PLANS,

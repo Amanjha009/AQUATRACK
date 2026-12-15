@@ -79,7 +79,7 @@ class TestSecurityAndComplaints(unittest.TestCase):
             data = {"csrf_token": tok, "identifier": identifier, "password": password}
         res = client.post(path, data=data)
         self.assertEqual(res.status_code, 302)
-        after_path = "/admin/ground" if admin_portal else "/floors"
+        after_path = "/admin/ground" if admin_portal else "/water"
         return self._csrf(client, after_path)
 
     def test_role_isolation_and_home_gate(self):
