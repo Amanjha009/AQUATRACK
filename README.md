@@ -1,58 +1,63 @@
-# Campus Water Access
+# AquaTrack — Campus Water Access
 
-A lightweight, offline-capable Python + Flask + SQLite web application for reporting and checking drinking-water availability at the third-floor water point near Classroom 301 (FET, JAIN Deemed-to-be University), implementing the Unit III/IV **Break Time Check (Approach B)** algorithm.
-
-> **Demo-only staff access:** Staff login uses a simple PIN from `.env` (`STAFF_PIN`) and an in-memory token stored in `sessionStorage`. This is **not** production-grade authentication.
+A Flask 3.1 + SQLite + Jinja2 web application for reporting and tracking drinking-water availability and maintenance complaints at **Jain (Deemed-to-be University), Jakkasandra, Karnataka 562112**, implementing the Unit III/IV **Break Time Check (Approach B)** algorithm alongside role-based complaint workflows with before/after photo evidence.
 
 ## Requirements
-- **Python 3.10+** (verified on Python 3.14.4)
-- `Flask==3.1.3` and `segno==1.6.1`
+- **Python 3.10+**
+- Pinned dependencies in `requirements.txt` (dev/security tools in `requirements-dev.txt`)
 
-## Run Locally
+## Setup & Local Run
 ```bash
-cd campus-water-access
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
+# Edit .env and set SECRET_KEY to a random >=32-byte value
+python scripts/create_user.py --role admin
+python scripts/seed_stations.py
 python app.py
 ```
-Open `http://localhost:3000` in your browser.
+Open `http://127.0.0.1:3000` in your browser.
 
-## 8-Minute Demo Script (Problem -> Algorithm -> Code Evidence)
-1. **Problem & Boundary (`/about.html`, 1.5 min):** Show the exact Unit II Draft 4 problem statement, boundary, and remaining assumptions.
-2. **Initial State (`/`, 1 min):** Show `Water point near Classroom 301` starts as **Not Verified** with `"No update recorded yet"`. Run Break Time Check to show it returns **UNKNOWN**.
-3. **Empty Alternatives (`/find.html`, 0.5 min):** Show `"No verified alternative water points have been added yet."`
-4. **Student Report (`/report.html`, 1 min):** Submit an empty report with an optional note; show the confirmation number and live **Pending verification** list.
-5. **Staff Confirm & Measured Alternative (`/staff.html`, 2 min):** Sign in with demo PIN (`demo1234`), confirm the empty report (point becomes **Empty** with timestamp), add a physically verified alternative with stopwatch-measured times, and set it **Available**.
-6. **Break Time Check Evidence (`/`, 1 min):** Run Break Time Check with `R = 8` (`FITS`) and `R = 6` (`EXCEEDS`), toggle **"Show how this was decided"** to show the Approach B trace, and point to `cwa/breakcheck.py`.
-7. **Refill & History (`/staff.html` -> `/`, 1 min):** Mark `wp-301` **Available**, download the **Status history** CSV, and show Home returning `PRESENT`.
+## Environment Variables
+| Variable | Default | Description |
+|---|---|---|
+| `APP_ENV` | `development` | Set to `production` in deployment (enforces `SECRET_KEY`, `Secure` cookies, HSTS, disables debug/demo actions) |
+| `SECRET_KEY` | *(required in prod)* | Random secret >= 32 bytes for Flask signed sessions & CSRF |
+| `HOST` | `127.0.0.1` | Bind host (`app.py` binds to localhost by default) |
+| `PORT` | `3000` | Listen port for dev server |
+| `CWA_DB_PATH` | `data/campus-water.db` | SQLite database path (permissions `0600`, WAL mode) |
+| `UPLOAD_DIR` | `instance/uploads` | Directory outside `public/` for re-encoded complaint photos |
+| `STALE_AFTER_HOURS` | `3` | Hours before a water-point status is marked stale |
+| `MEDIA_RETENTION_DAYS` | `30` | Retention window for closed complaint photos |
+| `RATELIMIT_STORAGE_URI` | `memory://` | Flask-Limiter backend (use `redis://...` in production) |
+| `TRUSTED_PROXY_HOPS` | `0` | Number of trusted reverse-proxy hops for `ProxyFix` |
+| `SITE_URL` | *(empty)* | Optional base URL for poster QR generation |
+
+## Roles & Portals
+- **`/login` (and `/` when unauthenticated):** Student Login & Sign-up (roll number/email + password, min 10 chars).
+- **`/complaints`, `/complaints/new`, `/complaints/<id>`:** Students raise complaints (1–3 before photos, station + campus coordinates within 300 m) and track status + staff after-photos.
+- **`/admin/login`:** Separate Staff & Management login portal, routing by role:
+  - **`ground_staff` (`/admin/ground`):** View assigned complaints only, mark in progress, upload 1–3 after-photos (`completed_pending_review`).
+  - **`manager` (`/admin/manager`, `/staff.html`):** View all complaints (filter by status/station/date), assign ground staff, approve/reject completion, manage water points, export CSV.
+  - **`admin` (`/admin/users` + manager/ground access):** Create/disable `ground_staff`, `manager`, and `admin` accounts.
 
 ## Commands
-- `python app.py` — Start the Flask server (auto-creates `data/campus-water.db` with `wp-301`).
-- `python -m unittest discover -s tests -v` — Run all 17 algorithm and API tests.
-- `python scripts/reset_db.py` — Reset `data/campus-water.db` to the single `wp-301` (`Not Verified`) row.
-- `python scripts/seed_demo.py` — Seed `DEMO – ...` sample points for screenshot demos.
-- `python scripts/make_poster.py` — Generate A4 print-ready `public/poster.html` with local SVG QR code.
+- `python scripts/create_user.py --role admin` — Create the first admin interactively (password prompted via `getpass`).
+- `python scripts/seed_stations.py` — Seed the 9 de-duplicated survey water points (`Water Point S1`..`S9`, S6/S7 merged).
+- `python -m unittest discover -s tests -v` — Run all 23 unit, security, and end-to-end tests.
+- `pip-audit -r requirements.txt` — Check dependencies for known vulnerabilities.
+- `bandit -r cwa -ll` — Run static security analysis on `cwa/`.
+- `gitleaks detect --log-opts="--all"` — Scan git history for secrets.
 
-## Using on Phones (Same Wi-Fi)
-1. Find your laptop's local IP (`hostname -I`).
-2. Open `http://<laptop-IP>:3000` on phones connected to the **same Wi-Fi network**.
-3. Data lives on the laptop in `data/campus-water.db` and is shared across devices **only while that laptop server runs**. It is **not** a hosted service.
+## Production Deployment Checklist
+1. Set `APP_ENV=production` and a strong `SECRET_KEY` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`).
+2. Configure `RATELIMIT_STORAGE_URI=redis://127.0.0.1:6379/0` for multi-worker rate limiting.
+3. Run behind Gunicorn (`gunicorn -w 2 -b 127.0.0.1:3000 app:app`) and an HTTPS reverse proxy (Nginx/Caddy) with `TRUSTED_PROXY_HOPS=1`.
+4. Schedule daily SQLite backups (`sqlite3 data/campus-water.db ".backup 'backup.db'"`) and periodic `purge_closed_complaint_media` cleanup.
+5. **Scaling note:** SQLite (WAL mode) is suitable for a single-campus pilot; migrate to PostgreSQL if deploying across multiple campuses or high write concurrency.
 
-## Troubleshooting
-- **Port 3000 in use:** Set `PORT=3008` in `.env` and run `python app.py`.
-- **Virtual environment missing:** Re-run `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`.
-
-## Limitations
-- No real usage counts, delay measurements, or refill schedules have been collected yet.
-- Cause of emptiness and responsible party remain unknown.
-- Relies on students and staff to report and verify status; no sensors or notifications.
-- Demo-only staff PIN authentication; runs locally on one laptop.
-
-## Optional Outdoor Map & Staff Pin Picker (Leaflet + OpenStreetMap)
-- **No API key or billing required:** Uses locally vendored Leaflet (`public/vendor/leaflet/`) and OpenStreetMap standard tiles (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`, attribution `© OpenStreetMap contributors`).
-- **Tile usage policy:** Low-volume academic use only; no bulk downloading, prefetching, or server-side tile caching.
-- **How to place a pin (Staff page):** Use **Use my current location** (GPS), tap/drag on the map, or type/paste `lat, lng` coordinates.
-- **GPS on phones note:** Browsers allow geolocation (`Use my current location`) only on `https://` or `http://localhost`. When opening `http://<laptop-IP>:3000` on a phone over Wi-Fi, GPS will be blocked by the browser; copy coordinates from a maps app and paste `"lat, lng"` into the Latitude field instead.
-- **Optional:** Leaving location blank works identically; the Break Time Check and route timeline never use map coordinates or distances.
+## Known Limitations
+- Water-point status relies on student reports/complaints and staff verification (no IoT sensors).
+- Survey stations `Water Point S1`..`S9` start with blank `building`/`floor` fields for the admin to populate in the UI.
+- Coordinates are collected from browser geolocation or station coordinates; image EXIF is stripped and never used for location inference.
