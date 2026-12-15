@@ -49,6 +49,7 @@ from .db import (
     soft_delete_water_point,
     update_water_point,
 )
+from .extensions import limiter
 from .live import publish_change
 from .validate import (
     RateLimiter,
@@ -104,6 +105,7 @@ def _redirect_for_role(role):
 
 
 @web_bp.route("/login", methods=["GET", "POST"])
+@limiter.limit("10 per 10 minutes", methods=["POST"])
 def login_page():
     user = get_current_user()
     if user:
@@ -204,6 +206,7 @@ def logout_page():
 
 
 @web_bp.route("/admin/login", methods=["GET", "POST"])
+@limiter.limit("10 per 10 minutes", methods=["POST"])
 def admin_login():
     user = get_current_user()
     if user:

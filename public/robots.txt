@@ -1,4 +1,2 @@
 User-agent: *
-Disallow: /staff.html
-Disallow: /api/staff/
-
+Disallow: /

@@ -493,3 +493,12 @@ th { color: var(--teal-deep); font-weight: 700; background: var(--surface-alt); 
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
 }
+.mt-16 { margin-top: 16px; }
+.mt-10 { margin-top: 10px; }
+.mt-6 { margin-top: 6px; }
+.mt-0 { margin-top: 0; }
+.mb-12 { margin-bottom: 12px; }
+.my-12 { margin: 12px 0; }
+.m-0 { margin: 0; }
+.trace-list { margin: 8px 0 0 18px; padding: 0; display: grid; gap: 6px; }
+.clock-seg { flex: 1 1 0; }

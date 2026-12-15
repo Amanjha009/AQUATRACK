@@ -55,7 +55,7 @@
               <td class="muted">{{ format_ist(r.submitted_at) }}</td>
               <td>{{ r.note or '-' }}</td>
               <td>
-                <div class="btn-row" style="margin-top:0;">
+                <div class="btn-row mt-0">
                   <form method="post" action="/staff.html">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="action" value="confirm_report">
@@ -141,7 +141,7 @@
             <div class="form-group"><label>Landmark</label><input name="landmark" type="text" value="{{ pt.landmark }}" required></div>
             <div class="form-group"><label>Description</label><input name="description" type="text" value="{{ pt.description or '' }}"></div>
             <div class="form-group">
-              <label><input name="accessible" type="checkbox" {% if pt.accessible %}checked{% endif %} style="width:18px;height:18px;"> Students can access it</label>
+              <label><input name="accessible" type="checkbox" {% if pt.accessible %}checked{% endif %} class="checkbox-sm"> Students can access it</label>
             </div>
             <div class="form-grid-3">
               <div class="form-group"><label>Walk there (min)</label><input name="walk_to_min" type="number" step="any" value="{{ pt.walk_to_min if pt.walk_to_min is not none else '' }}"></div>
@@ -179,7 +179,7 @@
       <div class="form-group"><label for="add-landmark">Nearby classroom or landmark</label><input id="add-landmark" name="landmark" type="text" maxlength="80" required></div>
       <div class="form-group"><label for="add-desc">Description (optional)</label><textarea id="add-desc" name="description" maxlength="200"></textarea></div>
       <div class="form-group">
-        <label><input name="accessible" type="checkbox" style="width:20px;height:20px;"> Students can access it</label>
+        <label><input name="accessible" type="checkbox" class="checkbox-sm"> Students can access it</label>
       </div>
       <div class="form-grid-3">
         <div class="form-group"><label for="add-w1">Walk there (min)</label><input id="add-w1" name="walk_to_min" type="number" min="0" max="60" step="any"></div>
@@ -191,8 +191,8 @@
         <div class="form-group"><label for="add-lat">Latitude (optional)</label><input id="add-lat" name="lat" type="text" placeholder="e.g. 12.641800 (or paste 'lat, lng')"></div>
         <div class="form-group"><label for="add-lng">Longitude (optional)</label><input id="add-lng" name="lng" type="text" placeholder="e.g. 77.440400"></div>
       </div>
-      <div class="form-group" style="margin-top: 12px;">
-        <label><input name="location_verified" type="checkbox" style="width:20px;height:20px;"> I have physically visited and verified this location</label>
+      <div class="form-group mt-12">
+        <label><input name="location_verified" type="checkbox" class="checkbox-sm"> I have physically visited and verified this location</label>
       </div>
       <button type="submit" class="btn btn-primary">Add water point</button>
       <p class="small muted">Check 'I have physically visited and verified this location' to enable saving.</p>
@@ -200,8 +200,8 @@
   </section>
 
   <section class="card">
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
-      <h2 style="margin:0;">Status history</h2>
+    <div class="flex-between mb-12">
+      <h2 class="m-0">Status history</h2>
       <a href="/staff/history.csv" class="btn btn-secondary">Download CSV</a>
     </div>
     {% if not history %}

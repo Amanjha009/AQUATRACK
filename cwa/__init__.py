@@ -5,17 +5,17 @@ from datetime import timedelta
 
 from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request, send_from_directory
-from flask_wtf.csrf import CSRFError, CSRFProtect
+from flask_wtf.csrf import CSRFError
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .auth import get_current_user
 from .db import init_db
+from .extensions import csrf, limiter
 from .routes_complaints import complaints_bp
 from .routes_public import public_bp
 from .routes_staff import staff_bp
 from .routes_web import web_bp
-
-csrf = CSRFProtect()
 
 _WEAK_SECRETS = frozenset({"demo1234", "secret", "changeme", "dev", "password", "aquatrack"})
 
@@ -84,6 +84,8 @@ def create_app(test_config=None):
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=8)
     app.config["WTF_CSRF_TIME_LIMIT"] = 8 * 60 * 60
+    app.config["RATELIMIT_STORAGE_URI"] = os.environ.get("RATELIMIT_STORAGE_URI") or "memory://"
+    app.config["RATELIMIT_HEADERS_ENABLED"] = True
 
     if test_config:
         app.config.update(test_config)
@@ -93,7 +95,18 @@ def create_app(test_config=None):
     if app.config.get("APP_ENV") == "production":
         app.config["DEBUG"] = False
 
+    trusted_hops = int(os.environ.get("TRUSTED_PROXY_HOPS") or 0)
+    if trusted_hops > 0:
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app,
+            x_for=trusted_hops,
+            x_proto=trusted_hops,
+            x_host=trusted_hops,
+            x_prefix=trusted_hops,
+        )
+
     csrf.init_app(app)
+    limiter.init_app(app)
     init_db(app.config["DB_PATH"])
 
     @app.before_request
@@ -116,6 +129,33 @@ def create_app(test_config=None):
     app.register_blueprint(complaints_bp)
     app.register_blueprint(public_bp)
     app.register_blueprint(staff_bp)
+
+    @app.after_request
+    def _add_security_headers(resp):
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "img-src 'self' data:; "
+            "script-src 'self'; "
+            "style-src 'self'; "
+            "frame-ancestors 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'"
+        )
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "same-origin"
+        resp.headers["Permissions-Policy"] = "geolocation=(self), camera=(), microphone=()"
+        if app.config.get("APP_ENV") == "production" or request.is_secure:
+            resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        if get_current_user() and not request.path.startswith(("/css/", "/js/", "/favicon.svg", "/manifest.json")):
+            resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.errorhandler(429)
+    def handle_rate_limit(_err):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "Rate limit exceeded. Please try again later."}), 429
+        return render_template("error.html", code=429, message="Too many requests. Please slow down and try again later."), 429
 
     @app.errorhandler(CSRFError)
     def handle_csrf_error(err):

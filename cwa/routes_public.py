@@ -12,10 +12,12 @@ from .db import (
     list_active_water_points,
     list_public_pending_reports,
 )
+from .extensions import limiter
 from .live import publish_change, subscribe, unsubscribe
 from .validate import RateLimiter, validate_break_check, validate_report
 
 public_bp = Blueprint("public_api", __name__, url_prefix="/api")
+limiter.limit("60 per minute")(public_bp)
 _report_limiter = RateLimiter(max_attempts=5, window_seconds=10 * 60)
 
 
@@ -86,8 +88,12 @@ def breaks_info():
 @public_bp.get("/stream")
 @login_required
 def stream_changes():
+    client_ip = request.remote_addr or "local"
+    q = subscribe(client_ip)
+    if q is None:
+        return jsonify({"error": "Too many active live stream connections."}), 429
+
     def generate():
-        q = subscribe()
         try:
             yield ": connected\n\n"
             while True:

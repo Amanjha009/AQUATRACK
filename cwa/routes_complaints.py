@@ -25,6 +25,7 @@ from .db import (
     start_complaint_work,
     submit_complaint_completion,
 )
+from .extensions import _user_or_ip_key, limiter
 from .geo import nearest_stations, validate_campus_coordinates
 from .routes_web import format_ist
 from .uploads import process_and_save_images
@@ -66,6 +67,7 @@ def complaints_list():
 
 @complaints_bp.route("/complaints/new", methods=["GET", "POST"])
 @role_required("student")
+@limiter.limit("5 per hour", key_func=_user_or_ip_key, methods=["POST"])
 def complaint_new():
     db_path = current_app.config["DB_PATH"]
     user = get_current_user()
@@ -221,6 +223,7 @@ def complaint_start(complaint_id):
 
 @complaints_bp.post("/complaints/<int:complaint_id>/complete")
 @role_required("ground_staff")
+@limiter.limit("10 per hour", key_func=_user_or_ip_key, methods=["POST"])
 def complaint_complete(complaint_id):
     db_path = current_app.config["DB_PATH"]
     user = get_current_user()

@@ -2,24 +2,41 @@ import queue
 import threading
 from datetime import datetime, timezone
 
+MAX_SSE_TOTAL = 50
+MAX_SSE_PER_IP = 3
+
 _LOCK = threading.Lock()
-_SUBSCRIBERS = set()
+_SUBSCRIBERS = {}  # queue -> client_ip
+_IP_COUNTS = {}
 
 
 def _now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def subscribe():
-    q = queue.Queue(maxsize=50)
+def subscribe(client_ip="local"):
     with _LOCK:
-        _SUBSCRIBERS.add(q)
-    return q
+        if len(_SUBSCRIBERS) >= MAX_SSE_TOTAL:
+            return None
+        if _IP_COUNTS.get(client_ip, 0) >= MAX_SSE_PER_IP:
+            return None
+        q = queue.Queue(maxsize=50)
+        _SUBSCRIBERS[q] = client_ip
+        _IP_COUNTS[client_ip] = _IP_COUNTS.get(client_ip, 0) + 1
+        return q
 
 
 def unsubscribe(q):
+    if q is None:
+        return
     with _LOCK:
-        _SUBSCRIBERS.discard(q)
+        ip = _SUBSCRIBERS.pop(q, None)
+        if ip is not None:
+            cnt = _IP_COUNTS.get(ip, 1) - 1
+            if cnt <= 0:
+                _IP_COUNTS.pop(ip, None)
+            else:
+                _IP_COUNTS[ip] = cnt
 
 
 def subscriber_count():
@@ -34,7 +51,7 @@ def publish_change(water_point_id, at=None):
         "at": at or _now_iso(),
     }
     with _LOCK:
-        subs = list(_SUBSCRIBERS)
+        subs = list(_SUBSCRIBERS.keys())
     for q in subs:
         try:
             q.put_nowait(event)

@@ -47,7 +47,7 @@
     <div class="form-group">
       <label for="remaining-minutes">Minutes left in my break</label>
       <input id="remaining-minutes" name="remaining_minutes" type="number" min="0" max="240" step="any" required value="{{ remaining_value }}" placeholder="e.g. 8">
-      <div class="btn-row" style="margin-top: 6px;">
+      <div class="btn-row mt-6">
         <a class="btn btn-secondary" href="/?preset=15">Short Break (15 min)</a>
         <a class="btn btn-secondary" href="/?preset=50">Lunch Break (50 min)</a>
       </div>
@@ -68,14 +68,14 @@
   </form>
 
   {% if bc_error %}
-    <div class="banner banner-error" style="margin-top: 16px;">{{ bc_error }}</div>
+    <div class="banner banner-error mt-16">{{ bc_error }}</div>
   {% endif %}
 
   {% if bc_result %}
     {% set code = bc_result.code %}
     {% set best = bc_result.best %}
     {% set r = bc_result.remaining %}
-    <div class="banner {% if code in ['PRESENT', 'FITS'] %}banner-success{% elif code == 'EXCEEDS' %}banner-error{% else %}banner-warn{% endif %}" style="margin-top: 16px;">
+    <div class="banner {% if code in ['PRESENT', 'FITS'] %}banner-success{% elif code == 'EXCEEDS' %}banner-error{% else %}banner-warn{% endif %} mt-16">
       {% if code == 'PRESENT' %}
         <p>Bucket recorded as having water. Go there.</p>
       {% elif code == 'UNKNOWN' %}
@@ -107,9 +107,9 @@
           <text x="420" y="78" text-anchor="middle" font-size="12" font-weight="700" fill="#162436">Classroom 301</text>
         </svg>
         <div class="clock-track">
-          <div class="clock-seg clock-seg-w1" style="width: {{ (best.walk_to_min / denom * 100)|round(1) }}%;">{{ best.walk_to_min }}m</div>
-          <div class="clock-seg clock-seg-c" style="width: {{ (best.collect_min / denom * 100)|round(1) }}%;">{{ best.collect_min }}m</div>
-          <div class="clock-seg {% if code == 'EXCEEDS' %}clock-seg-exceed{% else %}clock-seg-w2{% endif %}" style="width: {{ (best.walk_back_min / denom * 100)|round(1) }}%;">{{ best.walk_back_min }}m</div>
+          <div class="clock-seg clock-seg-w1">{{ best.walk_to_min }}m</div>
+          <div class="clock-seg clock-seg-c">{{ best.collect_min }}m</div>
+          <div class="clock-seg {% if code == 'EXCEEDS' %}clock-seg-exceed{% else %}clock-seg-w2{% endif %}">{{ best.walk_back_min }}m</div>
         </div>
         {% if code == 'FITS' %}
           <p class="clock-summary clock-summary-fits">{{ (r - best.trip_minutes)|round(1) }} min to spare</p>
@@ -122,7 +122,7 @@
 
     <div class="trace-card">
       <h3>Approach B Algorithm Trace</h3>
-      <ol class="small" style="margin: 8px 0 0 18px; padding: 0; display: grid; gap: 6px;">
+      <ol class="small trace-list">
         <li><strong>Step 1 — Classroom 301 status (<code>B</code>):</strong> {{ bc_result.bucket_used }}</li>
         <li><strong>Step 2 — Alternatives scanned:</strong>
           {% if code in ['PRESENT', 'UNKNOWN'] %}
@@ -143,9 +143,9 @@
         <li><strong>Step 4 — Decision branch triggered:</strong> <strong>{{ bc_result.branch_label }}</strong></li>
       </ol>
       {% if bc_result.trace %}
-        <details style="margin-top: 10px;">
+        <details class="mt-10">
           <summary class="btn btn-secondary">Candidate scan details</summary>
-          <ul class="small" style="margin-top: 8px;">
+          <ul class="small mt-8">
             {% for item in bc_result.trace %}
               <li>{{ item.name }} ({{ item.trip_minutes ~ ' min' if item.trip_minutes is not none else 'not measured' }}) — {{ item.reason }}</li>
             {% endfor %}

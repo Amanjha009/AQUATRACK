@@ -1064,37 +1064,31 @@ def get_complaint_by_id(db_path, complaint_id):
 def list_complaints(db_path, student_id=None, assigned_to=None, status=None, station_id=None, date_prefix=None):
     conn = get_connection(db_path)
     try:
-        clauses = []
-        params = []
-        if student_id is not None:
-            clauses.append("c.student_id = ?")
-            params.append(student_id)
-        if assigned_to is not None:
-            clauses.append("c.assigned_to = ?")
-            params.append(assigned_to)
-        if status:
-            clauses.append("c.status = ?")
-            params.append(status)
-        if station_id:
-            clauses.append("c.station_id = ?")
-            params.append(station_id)
-        if date_prefix:
-            clauses.append("c.created_at LIKE ?")
-            params.append(f"{date_prefix}%")
-
-        where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        query = (
-            "SELECT c.*, w.name AS station_name, "
-            "s.name AS student_name, s.identifier AS student_identifier, "
-            "g.name AS assigned_name "
-            "FROM complaints c "
-            "JOIN water_points w ON w.id = c.station_id "
-            "JOIN users s ON s.id = c.student_id "
-            "LEFT JOIN users g ON g.id = c.assigned_to "
-            + where_sql
-            + " ORDER BY c.updated_at DESC, c.id DESC"
-        )
-        rows = conn.execute(query, tuple(params)).fetchall()
+        date_like = f"{date_prefix}%" if date_prefix else None
+        rows = conn.execute(
+            """
+            SELECT c.*, w.name AS station_name,
+                   s.name AS student_name, s.identifier AS student_identifier,
+                   g.name AS assigned_name
+            FROM complaints c
+            JOIN water_points w ON w.id = c.station_id
+            JOIN users s ON s.id = c.student_id
+            LEFT JOIN users g ON g.id = c.assigned_to
+            WHERE (? IS NULL OR c.student_id = ?)
+              AND (? IS NULL OR c.assigned_to = ?)
+              AND (? IS NULL OR c.status = ?)
+              AND (? IS NULL OR c.station_id = ?)
+              AND (? IS NULL OR c.created_at LIKE ?)
+            ORDER BY c.updated_at DESC, c.id DESC
+            """,
+            (
+                student_id, student_id,
+                assigned_to, assigned_to,
+                status, status,
+                station_id, station_id,
+                date_like, date_like,
+            ),
+        ).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
@@ -1224,5 +1218,37 @@ def get_media_with_complaint(db_path, file_key):
             (file_key,),
         ).fetchone()
         return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def purge_closed_complaint_media(db_path, upload_dir, retention_days=30):
+    """Delete stored media files for closed complaints older than retention_days."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=int(retention_days))).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+    conn = get_connection(db_path)
+    removed = 0
+    try:
+        rows = conn.execute(
+            """
+            SELECT m.id, m.file_key
+            FROM complaint_media m
+            JOIN complaints c ON c.id = m.complaint_id
+            WHERE c.status IN ('resolved', 'rejected') AND c.updated_at <= ?
+            """,
+            (cutoff,),
+        ).fetchall()
+        with conn:
+            for r in rows:
+                path = os.path.join(upload_dir, r["file_key"])
+                if os.path.isfile(path):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+                conn.execute("DELETE FROM complaint_media WHERE id = ?", (r["id"],))
+                removed += 1
+        return removed
     finally:
         conn.close()

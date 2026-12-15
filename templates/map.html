@@ -11,7 +11,7 @@
   <h2>3D Schematic View (Approximate / Not to Scale)</h2>
   <p class="small muted">Multi-floor schematic block view. Verify physical locations and stopwatch times on site.</p>
 
-  <div class="chips" style="margin: 12px 0;">
+  <div class="chips my-12">
     <a class="chip {% if floor_filter == 'all' %}active{% endif %}" href="/map.html?floor=all">All floors</a>
     {% for fl in floors %}
       <a class="chip {% if floor_filter == (fl|string) %}active{% endif %}" href="/map.html?floor={{ fl }}">
@@ -20,7 +20,7 @@
     {% endfor %}
   </div>
 
-  <div class="btn-row" style="margin-bottom: 12px;">
+  <div class="btn-row mb-12">
     <span class="badge badge-available">✓ Verified Available</span>
     <span class="badge badge-empty">✕ Empty</span>
     <span class="badge badge-reported_pending">! Reported Empty</span>
