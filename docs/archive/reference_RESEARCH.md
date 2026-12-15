@@ -1,3 +1,5 @@
+Archived — describes the earlier Classroom 301 version.
+
 # Visual Reference & Layout Research
 
 ## Environment Note

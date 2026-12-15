@@ -8,7 +8,7 @@ from PIL import Image
 
 from cwa import create_app
 from cwa.auth import hash_password
-from cwa.db import create_user, get_connection, set_point_status
+from cwa.db import create_user, get_connection
 from cwa.live import MAX_SSE_PER_IP, subscribe, unsubscribe
 from cwa.validate import sanitize_csv_cell
 from scripts.seed_stations import seed_survey_stations
@@ -79,7 +79,7 @@ class TestSecurityAndComplaints(unittest.TestCase):
             data = {"csrf_token": tok, "identifier": identifier, "password": password}
         res = client.post(path, data=data)
         self.assertEqual(res.status_code, 302)
-        after_path = "/admin/ground" if admin_portal else "/"
+        after_path = "/admin/ground" if admin_portal else "/floors"
         return self._csrf(client, after_path)
 
     def test_role_isolation_and_home_gate(self):
@@ -172,15 +172,18 @@ class TestSecurityAndComplaints(unittest.TestCase):
         self.assertEqual(signup.status_code, 302)
         tok1 = self._csrf(c_stu1, "/complaints/new")
 
-        # 2. Student 1 raises complaint with EXIF-laden JPEG and path-traversal filename (without manual lat/lng -> uses station's stored coords)
+        # 2. Student 1 raises complaint with EXIF-laden JPEG and path-traversal filename
+        # Server must ignore client-sent lat/lng for a known dispenser and use disp-b207's stored coords
         exif_jpg = _make_jpeg_bytes(with_exif=True)
         create_res = c_stu1.post(
             "/complaints/new",
             data={
                 "csrf_token": tok1,
-                "station_id": "wp-f2207",
+                "station_id": "disp-b207",
                 "category": "empty",
                 "description": "Water cooler is completely empty",
+                "lat": "12.999999",
+                "lng": "77.999999",
                 "photos": (io.BytesIO(exif_jpg), "../../etc/passwd.jpg"),
             },
             content_type="multipart/form-data",
@@ -193,6 +196,7 @@ class TestSecurityAndComplaints(unittest.TestCase):
         self.assertEqual(detail.status_code, 200)
         self.assertIn(b"12.641829", detail.data)
         self.assertIn(b"77.440854", detail.data)
+        self.assertNotIn(b"12.999999", detail.data)
         m = re.search(rb"/media/([A-Za-z0-9_.-]+)", detail.data)
         self.assertIsNotNone(m)
         before_key = m.group(1).decode("utf-8")
@@ -257,19 +261,22 @@ class TestSecurityAndComplaints(unittest.TestCase):
         c = self.app.test_client()
         tok = self._login(c, "26btrcf001@jainuniversity.ac.in", "StudentStrong99!")
 
-        # Check room dropdown optgroups and GPS suggestion
+        # Check room dropdown optgroups, unlabelled exclusion, and GPS suggestion
         form_page = c.get("/complaints/new?lat=12.641829&lng=77.440854")
         self.assertEqual(form_page.status_code, 200)
         self.assertIn(b'<optgroup label="2nd floor">', form_page.data)
-        self.assertIn(b"2nd floor \xe2\x80\x94 near Room 207", form_page.data)
-        self.assertIn(b"Nearest water points to you", form_page.data)
+        self.assertIn(b"Room 207 \xe2\x80\x94 Lecture Hall (B-207)", form_page.data)
+        self.assertNotIn(b"UNLABELLED-1", form_page.data)
+        self.assertNotIn(b"F4-UNLABELLED-1", form_page.data)
+        self.assertIn(b"Nearest dispensers to you", form_page.data)
 
-        # Coordinates > 300m from campus rejected
+        # Coordinates > 300m from campus rejected on "Dispenser not listed"
         far_res = c.post(
             "/complaints/new",
             data={
                 "csrf_token": tok,
-                "station_id": "wp-f2207",
+                "station_id": "__other__",
+                "suggested_location": "2nd floor near stairs",
                 "category": "empty",
                 "description": "Far away coordinates test",
                 "lat": "12.9716",
@@ -286,11 +293,9 @@ class TestSecurityAndComplaints(unittest.TestCase):
             "/complaints/new",
             data={
                 "csrf_token": tok,
-                "station_id": "wp-f2207",
+                "station_id": "disp-b207",
                 "category": "empty",
                 "description": "Fake exe upload test",
-                "lat": "12.641829",
-                "lng": "77.440854",
                 "photos": (io.BytesIO(b"MZ\x90\x00\x03\x00\x00\x00fake_pe"), "malware.jpg"),
             },
             content_type="multipart/form-data",
@@ -301,7 +306,6 @@ class TestSecurityAndComplaints(unittest.TestCase):
 
         # 4 MB JPEG succeeds (proves upload limit > 10 KB runs before CSRFProtect)
         img_4mb = Image.new("RGB", (2400, 1800), color=(36, 87, 197))
-        # Add noise so JPEG size is ~4 MB (under 5 MB)
         import random
         rng = random.Random(42)
         px = img_4mb.load()
@@ -317,11 +321,9 @@ class TestSecurityAndComplaints(unittest.TestCase):
             "/complaints/new",
             data={
                 "csrf_token": tok,
-                "station_id": "wp-f2207",
+                "station_id": "disp-b207",
                 "category": "empty",
                 "description": "Large phone photo upload test",
-                "lat": "12.641829",
-                "lng": "77.440854",
                 "photos": (io.BytesIO(raw_4mb), "phone.jpg"),
             },
             content_type="multipart/form-data",
@@ -332,32 +334,31 @@ class TestSecurityAndComplaints(unittest.TestCase):
         c2 = self.app.test_client()
         tok2 = self._login(c2, "26btrcf002@jainuniversity.ac.in", "StudentStrong99!")
 
-        # "Other / not listed" with manual campus coordinates succeeds
+        # "Dispenser not listed" creates a suggested_location without creating a dispenser
         other_ok = c2.post(
             "/complaints/new",
             data={
                 "csrf_token": tok2,
                 "station_id": "__other__",
+                "suggested_location": "2nd floor near Room 215",
                 "category": "leakage",
                 "description": "Leakage near unlisted courtyard tap",
-                "lat": "12.642000",
-                "lng": "77.440500",
                 "photos": (io.BytesIO(_make_jpeg_bytes()), "other.jpg"),
             },
             content_type="multipart/form-data",
         )
         self.assertEqual(other_ok.status_code, 302)
+        other_detail = c2.get(other_ok.headers["Location"])
+        self.assertIn(b"Suggested: 2nd floor near Room 215", other_detail.data)
 
         # 20 MB upload rejected with friendly HTML 413 (not raw JSON)
         too_big = c2.post(
             "/complaints/new",
             data={
                 "csrf_token": tok2,
-                "station_id": "wp-f2207",
+                "station_id": "disp-b207",
                 "category": "empty",
                 "description": "20 MB upload test",
-                "lat": "12.641829",
-                "lng": "77.440854",
                 "photos": (io.BytesIO(b"\xff\xd8\xff" + b"0" * (20 * 1024 * 1024)), "huge.jpg"),
             },
             content_type="multipart/form-data",
@@ -371,11 +372,9 @@ class TestSecurityAndComplaints(unittest.TestCase):
             "/complaints/new",
             data={
                 "csrf_token": tok2,
-                "station_id": "wp-f2207",
+                "station_id": "disp-b207",
                 "category": "empty",
                 "description": "Bad file type test",
-                "lat": "12.641829",
-                "lng": "77.440854",
                 "photos": (io.BytesIO(b"<html>not an image</html>"), "fake.jpg"),
             },
             content_type="multipart/form-data",
@@ -387,11 +386,9 @@ class TestSecurityAndComplaints(unittest.TestCase):
             "/complaints/new",
             data={
                 "csrf_token": tok2,
-                "station_id": "wp-f2207",
+                "station_id": "disp-b207",
                 "category": "empty",
                 "description": "Oversize file test",
-                "lat": "12.641829",
-                "lng": "77.440854",
                 "photos": (io.BytesIO(b"\xff\xd8\xff" + b"0" * (5 * 1024 * 1024 + 100)), "big.jpg"),
             },
             content_type="multipart/form-data",
@@ -475,6 +472,107 @@ class TestSecurityAndComplaints(unittest.TestCase):
         comp_res = c.get("/complaints")
         self.assertEqual(comp_res.status_code, 200)
         self.assertEqual(comp_res.headers.get("Cache-Control"), "no-store")
+
+    def test_floors_seed_pins_removed_routes_and_migration(self):
+        import sqlite3
+
+        # 1. /floors requires login; students can load it and all 5 floor WebPs return 200
+        self.assertEqual(self.client.get("/floors").status_code, 302)
+        c_stu = self.app.test_client()
+        stu_tok = self._login(c_stu, "26btrcf001@jainuniversity.ac.in", "StudentStrong99!")
+        fl_res = c_stu.get("/floors")
+        self.assertEqual(fl_res.status_code, 200)
+        for i in range(5):
+            self.assertIn(f'data-floor="{i}"'.encode(), fl_res.data)
+            img_res = self.client.get(f"/img/floors/floor-{i}.webp")
+            self.assertEqual(img_res.status_code, 200)
+            img_res.close()
+
+        # 2. Seed script is idempotent and flags needs_verification rows
+        seed_survey_stations(self.db_path)
+        conn = get_connection(self.db_path)
+        total = conn.execute("SELECT COUNT(*) FROM dispensers").fetchone()[0]
+        flagged = {
+            r["code"]
+            for r in conn.execute("SELECT code FROM dispensers WHERE needs_verification = 1").fetchall()
+        }
+        conn.close()
+        self.assertEqual(total, 10)
+        self.assertTrue({"A-007", "B-013", "B-407", "F4-UNLABELLED-1", "UNLABELLED-1", "UNLABELLED-2"}.issubset(flagged))
+
+        # 3. Pin percentages outside 0-100 rejected; students get 403 on dispenser admin & pin routes
+        self.assertEqual(c_stu.get("/admin/dispensers").status_code, 403)
+        self.assertEqual(
+            c_stu.post("/admin/dispensers/disp-b207/pin", data={"csrf_token": stu_tok, "pin_x_pct": "50", "pin_y_pct": "50"}).status_code,
+            403,
+        )
+        c_mgr = self.app.test_client()
+        mgr_tok = self._login(c_mgr, "9876543201", "ManagerStrong99!", admin_portal=True)
+        for bad_x, bad_y in (("-1", "50"), ("101", "50"), ("50", "105")):
+            r_bad = c_mgr.post(
+                "/admin/dispensers/disp-b207/pin",
+                data={"csrf_token": mgr_tok, "pin_x_pct": bad_x, "pin_y_pct": bad_y},
+            )
+            self.assertEqual(r_bad.status_code, 400)
+        r_ok = c_mgr.post(
+            "/admin/dispensers/disp-b207/pin",
+            data={"csrf_token": mgr_tok, "pin_x_pct": "66.5", "pin_y_pct": "31.25"},
+        )
+        self.assertEqual(r_ok.status_code, 302)
+
+        # 4. Removed routes return 404
+        for gone in ("/find", "/find.html", "/map", "/map.html", "/api/breaks", "/api/water-points/primary"):
+            self.assertEqual(c_stu.get(gone).status_code, 404, f"{gone} should be 404")
+        self.assertEqual(
+            c_stu.post("/api/break-check", json={"remaining_minutes": 10}, headers={"X-CSRFToken": stu_tok}).status_code,
+            404,
+        )
+
+        # 5. Legacy water_points migration preserves users, complaints, and media
+        legacy_db = os.path.join(self.tmp_dir.name, "legacy.db")
+        lconn = sqlite3.connect(legacy_db)
+        lconn.executescript(
+            """
+            CREATE TABLE water_points (
+                id TEXT PRIMARY KEY, name TEXT, building TEXT, floor TEXT, landmark TEXT,
+                description TEXT, status TEXT, status_updated_at TEXT, is_primary INTEGER,
+                is_active INTEGER, location_verified INTEGER, is_demo INTEGER, accessible INTEGER,
+                lat REAL, lng REAL, accuracy_m REAL, created_at TEXT
+            );
+            CREATE TABLE users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT, name TEXT, identifier TEXT UNIQUE,
+                password_hash TEXT, is_active INTEGER, created_at TEXT, last_login_at TEXT
+            );
+            CREATE TABLE complaints (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, student_id INTEGER, station_id TEXT,
+                category TEXT, description TEXT, lat REAL, lng REAL, accuracy_m REAL,
+                status TEXT, assigned_to INTEGER, created_at TEXT, updated_at TEXT
+            );
+            CREATE TABLE complaint_media (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, complaint_id INTEGER, uploader_id INTEGER,
+                kind TEXT, file_key TEXT UNIQUE, mime TEXT, size_bytes INTEGER, sha256 TEXT, created_at TEXT
+            );
+            INSERT INTO water_points VALUES ('wp-301', 'Near 301', 'Main', '3rd', '301', NULL, 'not_verified', NULL, 1, 1, 0, 0, 0, NULL, NULL, NULL, '2026-01-01T00:00:00Z');
+            INSERT INTO water_points VALUES ('wp-207', 'Room 207', 'Main', '2nd', '207', NULL, 'available', NULL, 0, 1, 1, 0, 1, 12.641829, 77.440854, 5.0, '2026-01-01T00:00:00Z');
+            INSERT INTO users VALUES (1, 'student', 'Legacy Stu', '26btrcf005@jainuniversity.ac.in', 'hash', 1, '2026-01-01T00:00:00Z', NULL);
+            INSERT INTO complaints VALUES (1, 1, 'wp-207', 'empty', 'Legacy empty', 12.641829, 77.440854, 5.0, 'open', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+            INSERT INTO complaint_media VALUES (1, 1, 1, 'before', 'legacykey.jpg', 'image/jpeg', 123, 'abc', '2026-01-01T00:00:00Z');
+            """
+        )
+        lconn.commit()
+        lconn.close()
+
+        from scripts.migrate_dispensers import migrate_with_backup
+        bak = migrate_with_backup(legacy_db)
+        self.assertTrue(bak and os.path.exists(bak))
+
+        mconn = get_connection(legacy_db)
+        self.assertEqual(mconn.execute("SELECT COUNT(*) FROM users").fetchone()[0], 1)
+        self.assertEqual(mconn.execute("SELECT COUNT(*) FROM complaints").fetchone()[0], 1)
+        self.assertEqual(mconn.execute("SELECT COUNT(*) FROM complaint_media").fetchone()[0], 1)
+        self.assertEqual(mconn.execute("SELECT COUNT(*) FROM dispensers WHERE id = 'wp-301'").fetchone()[0], 0)
+        self.assertEqual(mconn.execute("SELECT floor FROM dispensers WHERE id = 'wp-207'").fetchone()[0], 2)
+        mconn.close()
 
 
 if __name__ == "__main__":

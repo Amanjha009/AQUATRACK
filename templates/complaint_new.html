@@ -4,7 +4,7 @@
 {% block content %}
 <section class="page-head">
   <h1>Raise a Water-Point Complaint</h1>
-  <p class="muted">Select the room/water point and upload 1–3 photos. Coordinates come only from the selected location or your optional GPS helper.</p>
+  <p class="muted">Select the dispenser by floor and room, or choose "Dispenser not listed" to suggest a location. Upload 1–3 photos.</p>
 </section>
 
 {% if error_msg %}
@@ -13,10 +13,10 @@
 
 {% if suggested %}
 <section class="card">
-  <h2>Nearest water points to you (confirm below)</h2>
+  <h2>Nearest dispensers to you (confirm below)</h2>
   <ul>
     {% for s in suggested %}
-      <li><strong>{{ s.name }}</strong> — {{ s.distance_m }} m away</li>
+      <li><strong>Room {{ s.room_no }} — {{ s.room_label }} ({{ s.code }})</strong> — {{ s.distance_m }} m away</li>
     {% endfor %}
   </ul>
 </section>
@@ -27,9 +27,9 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
     <div class="form-group">
-      <label for="c-station">Room / Water point (required)</label>
+      <label for="c-station">Dispenser / Room (required)</label>
       <select id="c-station" name="station_id" required>
-        <option value="" data-lat="" data-lng="">-- Select a water point --</option>
+        <option value="" data-lat="" data-lng="">-- Select a dispenser --</option>
         {% for grp in floor_groups %}
           <optgroup label="{{ grp.label }}">
             {% for pt in grp.points %}
@@ -37,26 +37,31 @@
                       data-lat="{{ pt.lat if pt.lat is not none else '' }}"
                       data-lng="{{ pt.lng if pt.lng is not none else '' }}"
                       {% if selected_station == pt.id %}selected{% endif %}>
-                {{ pt.name }}
+                Room {{ pt.room_no }}{% if pt.room_label %} — {{ pt.room_label }}{% endif %} ({{ pt.code }})
               </option>
             {% endfor %}
           </optgroup>
         {% endfor %}
-        <option value="__other__" data-lat="" data-lng="" {% if selected_station == '__other__' %}selected{% endif %}>Other / not listed</option>
+        <option value="__other__" data-lat="" data-lng="" {% if selected_station == '__other__' %}selected{% endif %}>Dispenser not listed</option>
       </select>
       <p id="coord-display" class="small muted mt-8">
-        {% if lat and lng %}Location: {{ lat }}, {{ lng }}{% else %}Select a room to auto-fill coordinates.{% endif %}
+        {% if lat and lng %}Location: {{ lat }}, {{ lng }}{% else %}Select a dispenser to auto-fill coordinates.{% endif %}
       </p>
+    </div>
+
+    <div id="suggested-loc-box" class="form-group hidden">
+      <label for="c-suggested-loc">Suggested floor &amp; room / location</label>
+      <input id="c-suggested-loc" name="suggested_location" type="text" maxlength="120" value="{{ suggested_loc_val or '' }}" placeholder="e.g. 2nd floor near Room 215">
     </div>
 
     <div id="manual-coords" class="coord-grid">
       <div class="form-group">
-        <label for="c-lat">Latitude</label>
-        <input id="c-lat" name="lat" type="text" value="{{ lat }}" placeholder="e.g. 12.642127" readonly>
+        <label for="c-lat">Latitude (optional)</label>
+        <input id="c-lat" name="lat" type="text" value="{{ lat }}" placeholder="e.g. 12.641829" readonly>
       </div>
       <div class="form-group">
-        <label for="c-lng">Longitude</label>
-        <input id="c-lng" name="lng" type="text" value="{{ lng }}" placeholder="e.g. 77.440276" readonly>
+        <label for="c-lng">Longitude (optional)</label>
+        <input id="c-lng" name="lng" type="text" value="{{ lng }}" placeholder="e.g. 77.440854" readonly>
       </div>
     </div>
     <input id="c-acc" name="accuracy_m" type="hidden" value="{{ accuracy_m }}">
@@ -69,10 +74,11 @@
     <div class="form-group">
       <label for="c-cat">Category</label>
       <select id="c-cat" name="category" required>
-        <option value="empty" {% if selected_category == 'empty' %}selected{% endif %}>Empty / No water</option>
+        <option value="empty" {% if selected_category == 'empty' %}selected{% endif %}>Empty / no water</option>
         <option value="leakage" {% if selected_category == 'leakage' %}selected{% endif %}>Leakage</option>
-        <option value="contamination" {% if selected_category == 'contamination' %}selected{% endif %}>Water quality / contamination</option>
-        <option value="broken_tap" {% if selected_category == 'broken_tap' %}selected{% endif %}>Broken tap / dispenser</option>
+        <option value="water_quality" {% if selected_category == 'water_quality' %}selected{% endif %}>Water quality</option>
+        <option value="broken_tap" {% if selected_category == 'broken_tap' %}selected{% endif %}>Broken tap/dispenser</option>
+        <option value="missing_moved" {% if selected_category == 'missing_moved' %}selected{% endif %}>Dispenser missing/moved</option>
         <option value="other" {% if selected_category == 'other' %}selected{% endif %}>Other</option>
       </select>
     </div>

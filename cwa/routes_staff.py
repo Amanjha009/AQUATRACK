@@ -3,23 +3,24 @@ import io
 from flask import Blueprint, Response, current_app, jsonify, request
 
 from .auth import role_required
-from .live import publish_change
 from .db import (
-    clear_water_point_location,
     confirm_report,
-    create_water_point,
+    create_dispenser,
     dismiss_report,
     list_history,
     list_staff_reports,
     mark_refilled,
-    set_point_status,
-    soft_delete_water_point,
-    update_water_point,
+    set_dispenser_status,
+    soft_delete_dispenser,
+    update_dispenser,
+    update_dispenser_pin,
 )
+from .live import publish_change
 from .validate import (
     sanitize_csv_cell,
+    validate_dispenser,
+    validate_pin_coords,
     validate_status_update,
-    validate_water_point,
 )
 
 staff_bp = Blueprint("staff_api", __name__, url_prefix="/api/staff")
@@ -57,16 +58,18 @@ def staff_dismiss_report(report_id):
 
 
 @staff_bp.post("/water-points/<wp_id>/refilled")
+@staff_bp.post("/dispensers/<wp_id>/refilled")
 @role_required("ground_staff", "manager", "admin")
 def staff_mark_refilled(wp_id):
     point, err = mark_refilled(current_app.config["DB_PATH"], wp_id)
     if err == "not_found":
-        return jsonify({"error": "Water point not found."}), 404
+        return jsonify({"error": "Dispenser not found."}), 404
     publish_change(wp_id, point["status_updated_at"])
     return jsonify(point)
 
 
 @staff_bp.patch("/water-points/<wp_id>/status")
+@staff_bp.patch("/dispensers/<wp_id>/status")
 @role_required("ground_staff", "manager", "admin")
 def staff_set_status(wp_id):
     body = request.get_json(silent=False)
@@ -74,63 +77,70 @@ def staff_set_status(wp_id):
     if err:
         return jsonify({"error": err}), 400
 
-    point, db_err = set_point_status(
+    point, db_err = set_dispenser_status(
         current_app.config["DB_PATH"], wp_id, payload["status"], payload["note"]
     )
     if db_err == "not_found":
-        return jsonify({"error": "Water point not found."}), 404
+        return jsonify({"error": "Dispenser not found."}), 404
     publish_change(wp_id, point["status_updated_at"])
     return jsonify(point)
 
 
 @staff_bp.post("/water-points")
+@staff_bp.post("/dispensers")
 @role_required("manager", "admin")
-def staff_create_water_point():
+def staff_create_dispenser():
     body = request.get_json(silent=False)
-    payload, err = validate_water_point(body, require_verification=True)
+    payload, err = validate_dispenser(body)
     if err:
         return jsonify({"error": err}), 400
 
-    created = create_water_point(current_app.config["DB_PATH"], payload)
+    created = create_dispenser(current_app.config["DB_PATH"], payload)
     publish_change(created["id"])
     return jsonify(created), 201
 
 
 @staff_bp.put("/water-points/<wp_id>")
+@staff_bp.put("/dispensers/<wp_id>")
 @role_required("manager", "admin")
-def staff_update_water_point(wp_id):
+def staff_update_dispenser(wp_id):
     body = request.get_json(silent=False)
-    payload, err = validate_water_point(body, require_verification=False)
+    payload, err = validate_dispenser(body)
     if err:
         return jsonify({"error": err}), 400
 
-    updated, db_err = update_water_point(current_app.config["DB_PATH"], wp_id, payload)
+    updated, db_err = update_dispenser(current_app.config["DB_PATH"], wp_id, payload)
     if db_err == "not_found":
-        return jsonify({"error": "Water point not found."}), 404
+        return jsonify({"error": "Dispenser not found."}), 404
+    publish_change(wp_id)
+    return jsonify(updated)
+
+
+@staff_bp.patch("/dispensers/<wp_id>/pin")
+@role_required("manager", "admin")
+def staff_update_pin(wp_id):
+    body = request.get_json(silent=False)
+    if not isinstance(body, dict):
+        return jsonify({"error": "JSON object required."}), 400
+    x, y, err = validate_pin_coords(body.get("pin_x_pct"), body.get("pin_y_pct"), required=True)
+    if err:
+        return jsonify({"error": err}), 400
+    updated, db_err = update_dispenser_pin(current_app.config["DB_PATH"], wp_id, x, y)
+    if db_err == "not_found":
+        return jsonify({"error": "Dispenser not found."}), 404
     publish_change(wp_id)
     return jsonify(updated)
 
 
 @staff_bp.delete("/water-points/<wp_id>")
+@staff_bp.delete("/dispensers/<wp_id>")
 @role_required("manager", "admin")
-def staff_delete_water_point(wp_id):
-    err = soft_delete_water_point(current_app.config["DB_PATH"], wp_id)
+def staff_delete_dispenser(wp_id):
+    err = soft_delete_dispenser(current_app.config["DB_PATH"], wp_id)
     if err == "not_found":
-        return jsonify({"error": "Water point not found."}), 404
-    if err == "forbidden_primary":
-        return jsonify({"error": "The primary Classroom 301 water point cannot be deleted."}), 400
+        return jsonify({"error": "Dispenser not found."}), 404
     publish_change(wp_id)
     return jsonify({"ok": True})
-
-
-@staff_bp.delete("/water-points/<wp_id>/location")
-@role_required("manager", "admin")
-def staff_clear_location(wp_id):
-    point, db_err = clear_water_point_location(current_app.config["DB_PATH"], wp_id)
-    if db_err == "not_found":
-        return jsonify({"error": "Water point not found."}), 404
-    publish_change(wp_id)
-    return jsonify(point)
 
 
 @staff_bp.get("/history")
@@ -149,7 +159,7 @@ def staff_history_csv():
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(
-        ["id", "water_point_id", "water_point_name", "old_status", "new_status", "changed_at", "source", "note"]
+        ["id", "dispenser_id", "dispenser_name", "old_status", "new_status", "changed_at", "source", "note"]
     )
     for row in rows:
         writer.writerow(
@@ -168,5 +178,5 @@ def staff_history_csv():
     return Response(
         buf.getvalue(),
         mimetype="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="campus-water-history.csv"'},
+        headers={"Content-Disposition": 'attachment; filename="aquatrack-history.csv"'},
     )

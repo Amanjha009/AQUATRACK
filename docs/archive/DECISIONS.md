@@ -1,3 +1,5 @@
+Archived — describes the earlier Classroom 301 version.
+
 # Architecture & Design Decisions
 
 1. **Python 3 + Flask + standard-library `sqlite3` (`cwa/db.py`)**:

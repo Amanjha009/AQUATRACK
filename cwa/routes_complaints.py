@@ -16,9 +16,10 @@ from .auth import get_current_user, login_required, role_required
 from .db import (
     assign_complaint,
     create_complaint,
+    floor_label_text,
     get_complaint_by_id,
     get_media_with_complaint,
-    list_active_water_points,
+    list_active_dispensers,
     list_complaints,
     list_users,
     review_complaint,
@@ -33,39 +34,23 @@ from .validate import clean_str, parse_positive_int
 
 complaints_bp = Blueprint("complaints", __name__)
 
-ALLOWED_CATEGORIES = ("empty", "leakage", "contamination", "broken_tap", "other")
-
-_FLOOR_ORDER = [
-    ("Ground", "Ground floor"),
-    ("1st", "1st floor"),
-    ("2nd", "2nd floor"),
-    ("3rd", "3rd floor"),
-    ("4th", "4th floor"),
-    ("Other", "Other / Unlabelled"),
-]
+ALLOWED_CATEGORIES = (
+    "empty",
+    "leakage",
+    "water_quality",
+    "broken_tap",
+    "missing_moved",
+    "other",
+)
 
 
-def _group_points_by_floor(points):
-    buckets = {k: [] for k, _ in _FLOOR_ORDER}
-    for pt in points:
-        fl = str(pt.get("floor") or "").strip().lower()
-        if "ground" in fl or fl == "0":
-            buckets["Ground"].append(pt)
-        elif fl.startswith("1"):
-            buckets["1st"].append(pt)
-        elif fl.startswith("2"):
-            buckets["2nd"].append(pt)
-        elif fl.startswith("3"):
-            buckets["3rd"].append(pt)
-        elif fl.startswith("4"):
-            buckets["4th"].append(pt)
-        else:
-            buckets["Other"].append(pt)
-    return [
-        {"label": label, "points": buckets[key]}
-        for key, label in _FLOOR_ORDER
-        if buckets[key]
-    ]
+def _group_dispensers_by_floor(dispensers):
+    groups = []
+    for fl in range(5):
+        items = [d for d in dispensers if d.get("floor") == fl]
+        if items:
+            groups.append({"label": floor_label_text(fl), "points": items})
+    return groups
 
 
 def _can_view_complaint(user, comp):
@@ -103,16 +88,20 @@ def complaints_list():
 def complaint_new():
     db_path = current_app.config["DB_PATH"]
     user = get_current_user()
-    points = list_active_water_points(db_path)
-    floor_groups = _group_points_by_floor(points)
+    points = list_active_dispensers(db_path, placed_only=True)
+    floor_groups = _group_dispensers_by_floor(points)
     error_msg = None
 
     raw_lat = request.values.get("lat", "").strip()
     raw_lng = request.values.get("lng", "").strip()
     raw_acc = request.values.get("accuracy_m", "").strip()
-    selected_station = request.values.get("station_id", "").strip()
+    selected_station = (
+        request.values.get("station_id", "").strip()
+        or request.values.get("dispenser_id", "").strip()
+    )
     selected_category = request.values.get("category", "empty").strip()
     desc_val = request.values.get("description", "")
+    suggested_loc_val = request.values.get("suggested_location", "")
 
     suggested = []
     if raw_lat and raw_lng:
@@ -128,28 +117,37 @@ def complaint_new():
         station_id = clean_str(request.form.get("station_id")) or ""
         category = clean_str(request.form.get("category")) or ""
         description = clean_str(request.form.get("description")) or ""
+        suggested_location = clean_str(request.form.get("suggested_location")) or ""
         selected_station = station_id
         selected_category = category
         desc_val = description
+        suggested_loc_val = suggested_location
 
         is_other = station_id == "__other__"
         station = None if is_other else next((p for p in points if p["id"] == station_id), None)
 
         if not is_other and not station:
-            error_msg = "Please select a valid water station."
+            error_msg = "Please select a valid dispenser."
+        elif is_other and (len(suggested_location) < 3 or len(suggested_location) > 120):
+            error_msg = "Please enter the floor and room/location (3–120 characters)."
         elif category not in ALLOWED_CATEGORIES:
             error_msg = "Please select a valid complaint category."
         elif len(description) < 5 or len(description) > 500:
             error_msg = "Description must be between 5 and 500 characters."
         else:
-            if raw_lat or raw_lng:
+            coord_err = None
+            if station is not None:
+                # Ignore client-sent coordinates for a known dispenser; use stored coordinates
+                coords = {
+                    "lat": station.get("lat"),
+                    "lng": station.get("lng"),
+                    "accuracy_m": station.get("accuracy_m"),
+                }
+            elif raw_lat or raw_lng:
                 coords, coord_err = validate_campus_coordinates(raw_lat, raw_lng, raw_acc)
-            elif station and station.get("lat") is not None and station.get("lng") is not None:
-                coords, coord_err = validate_campus_coordinates(
-                    station["lat"], station["lng"], station.get("accuracy_m")
-                )
             else:
-                coords, coord_err = None, "Enter campus coordinates or choose a listed water point."
+                # GPS is optional; never block "Dispenser not listed" if coordinates are unavailable
+                coords = {"lat": None, "lng": None, "accuracy_m": None}
 
             if coord_err:
                 error_msg = coord_err
@@ -173,6 +171,7 @@ def complaint_new():
                         coords["lng"],
                         coords["accuracy_m"],
                         media_items,
+                        suggested_location=suggested_location if is_other else None,
                     )
                     if db_err:
                         error_msg = "Could not save complaint."
@@ -188,6 +187,7 @@ def complaint_new():
             selected_station=selected_station,
             selected_category=selected_category,
             desc_val=desc_val,
+            suggested_loc_val=suggested_loc_val,
             lat=raw_lat,
             lng=raw_lng,
             accuracy_m=raw_acc,
@@ -203,6 +203,7 @@ def complaint_new():
         selected_station=selected_station,
         selected_category=selected_category,
         desc_val=desc_val,
+        suggested_loc_val=suggested_loc_val,
         lat=raw_lat,
         lng=raw_lng,
         accuracy_m=raw_acc,

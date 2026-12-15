@@ -1,3 +1,5 @@
+Archived — describes the earlier Classroom 301 version.
+
 # Rubric Coverage Audit (Honest Assessment — No Mark Guarantee)
 
 > **Note:** Marks depend on your real field evidence, handwritten flowchart/workbook artifacts, and live viva performance. This audit maps where evidence exists in the repo and what gaps only you can close.

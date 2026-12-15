@@ -3,8 +3,7 @@ import re
 import time
 
 ALLOWED_STATUSES = ("available", "empty", "not_verified")
-ALLOWED_BUCKET_OVERRIDES = ("present", "empty", "unknown")
-ALLOWED_POSITION_SOURCES = ("gps", "map_click", "typed")
+ALLOWED_BLOCKS = ("", "A", "B", "C", "D")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -44,39 +43,125 @@ def validate_report(body):
     return {"water_point_id": wp_id, "note": note}, None
 
 
-def validate_break_check(body):
-    err = check_unknown_fields(body, {"remaining_minutes", "bucket_status"})
+def validate_dispenser(body):
+    allowed = {
+        "code",
+        "floor",
+        "block",
+        "room_no",
+        "room_label",
+        "description",
+        "lat",
+        "lng",
+        "accuracy_m",
+        "pin_x_pct",
+        "pin_y_pct",
+        "needs_verification",
+    }
+    err = check_unknown_fields(body, allowed)
     if err:
         return None, err
 
-    rem = body.get("remaining_minutes")
-    if (
-        isinstance(rem, bool)
-        or not isinstance(rem, (int, float))
-        or not math.isfinite(rem)
-        or rem < 0
-        or rem > 240
-    ):
-        return None, "remaining_minutes must be a number between 0 and 240."
+    code = clean_str(body.get("code"))
+    if code is not None and code != "":
+        if len(code) > 32 or not re.fullmatch(r"[A-Za-z0-9_-]+", code):
+            return None, "code must be 1-32 alphanumeric/dash/underscore characters."
+    else:
+        code = None
 
-    bucket_override = body.get("bucket_status")
-    if bucket_override is not None:
-        cleaned = clean_str(bucket_override)
-        if cleaned is None or cleaned not in ALLOWED_BUCKET_OVERRIDES:
-            return None, "bucket_status must be present, empty, or unknown."
-        bucket_override = cleaned
+    raw_floor = body.get("floor")
+    floor = None
+    if raw_floor is not None and str(raw_floor).strip() != "":
+        try:
+            floor_int = int(str(raw_floor).strip())
+        except (TypeError, ValueError):
+            return None, "floor must be an integer between 0 and 4."
+        if floor_int < 0 or floor_int > 4:
+            return None, "floor must be between 0 and 4."
+        floor = floor_int
 
-    return {"remaining_minutes": float(rem), "bucket_status": bucket_override}, None
+    block = clean_str(body.get("block")) or ""
+    if block.upper() not in ALLOWED_BLOCKS:
+        return None, "block must be A, B, C, D, or blank."
+    block = block.upper()
+
+    room_no = clean_str(body.get("room_no")) or ""
+    if len(room_no) > 30 or (room_no and not re.fullmatch(r"[A-Za-z0-9\s._-]+", room_no)):
+        return None, "room_no must be 30 characters or fewer (letters, numbers, spaces, '-', '.')."
+
+    room_label = clean_str(body.get("room_label")) or ""
+    if len(room_label) > 80:
+        return None, "room_label must be 80 characters or fewer."
+
+    description = None
+    if body.get("description") is not None:
+        cleaned = clean_str(body.get("description"))
+        if cleaned is None:
+            return None, "description must be a string."
+        if len(cleaned) > 200:
+            return None, "description must be 200 characters or fewer."
+        description = cleaned if cleaned else None
+
+    raw_lat = body.get("lat")
+    raw_lng = body.get("lng")
+    if raw_lat == "":
+        raw_lat = None
+    if raw_lng == "":
+        raw_lng = None
+    if (raw_lat is None) != (raw_lng is None):
+        return None, "Both lat and lng must be provided together."
+
+    lat = None
+    lng = None
+    accuracy_m = None
+    if raw_lat is not None and raw_lng is not None:
+        try:
+            lat_f = float(raw_lat)
+            lng_f = float(raw_lng)
+        except (TypeError, ValueError):
+            return None, "lat and lng must be valid numbers."
+        if not math.isfinite(lat_f) or lat_f < -90 or lat_f > 90:
+            return None, "lat must be between -90 and 90."
+        if not math.isfinite(lng_f) or lng_f < -180 or lng_f > 180:
+            return None, "lng must be between -180 and 180."
+        lat = round(lat_f, 6)
+        lng = round(lng_f, 6)
+
+    pin_x, pin_y, pin_err = validate_pin_coords(body.get("pin_x_pct"), body.get("pin_y_pct"), required=False)
+    if pin_err:
+        return None, pin_err
+
+    needs_ver = 1 if bool(body.get("needs_verification")) else 0
+
+    return {
+        "code": code,
+        "floor": floor,
+        "block": block,
+        "room_no": room_no,
+        "room_label": room_label,
+        "description": description,
+        "lat": lat,
+        "lng": lng,
+        "accuracy_m": accuracy_m,
+        "pin_x_pct": pin_x,
+        "pin_y_pct": pin_y,
+        "needs_verification": needs_ver,
+    }, None
 
 
-def validate_pin(body):
-    err = check_unknown_fields(body, {"pin"})
-    if err:
-        return None, err
-    pin = clean_str(body.get("pin"))
-    if not pin or len(pin) > 64:
-        return None, "pin is required."
-    return {"pin": pin}, None
+def validate_pin_coords(raw_x, raw_y, required=True):
+    if (raw_x is None or str(raw_x).strip() == "") and (raw_y is None or str(raw_y).strip() == ""):
+        if required:
+            return None, None, "pin_x_pct and pin_y_pct are required."
+        return None, None, None
+    try:
+        x = float(raw_x)
+        y = float(raw_y)
+    except (TypeError, ValueError):
+        return None, None, "Pin coordinates must be numbers between 0 and 100."
+    if not math.isfinite(x) or not math.isfinite(y) or x < 0 or x > 100 or y < 0 or y > 100:
+        return None, None, "Pin coordinates must be between 0 and 100."
+    return round(x, 2), round(y, 2), None
 
 
 def validate_status_update(body):

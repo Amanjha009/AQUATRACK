@@ -12,4 +12,4 @@ db_path = os.environ.get("CWA_DB_PATH") or os.path.join(BASE_DIR, "data", "campu
 
 init_db(db_path)
 reset_db(db_path)
-print("Database reset (sqlite): only wp-301 (not_verified) remains.")
+print("Database reset (sqlite): all dispensers and complaints cleared.")

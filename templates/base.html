@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{% block title %}AquaTrack — Campus Water Access{% endblock %}</title>
+  <title>{% block title %}AquaTrack — Campus Water Issues &amp; Floor Maps{% endblock %}</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/manifest.json">
   <link rel="stylesheet" href="/css/theme.css">
@@ -21,9 +21,7 @@
       <nav class="site-nav open" aria-label="Primary">
         {% if current_user %}
           {% if current_user.role == 'student' %}
-            <a href="/" {% if active_page == 'home' %}aria-current="page"{% endif %}>Home</a>
-            <a href="/find.html" {% if active_page == 'find' %}aria-current="page"{% endif %}>Find Water</a>
-            <a href="/map.html" {% if active_page == 'map' %}aria-current="page"{% endif %}>Map</a>
+            <a href="/floors" {% if active_page == 'floors' %}aria-current="page"{% endif %}>Floor Map</a>
             <a href="/complaints" {% if active_page == 'complaints' %}aria-current="page"{% endif %}>Complaints</a>
             <a href="/report.html" {% if active_page == 'report' %}aria-current="page"{% endif %}>Quick Report</a>
             <a href="/about.html" {% if active_page == 'about' %}aria-current="page"{% endif %}>About</a>
@@ -33,6 +31,7 @@
             </form>
           {% elif current_user.role == 'ground_staff' %}
             <a href="/admin/ground" {% if active_page == 'ground' %}aria-current="page"{% endif %}>Ground Panel</a>
+            <a href="/floors" {% if active_page == 'floors' %}aria-current="page"{% endif %}>Floor Map</a>
             <form method="post" action="/admin/logout" class="nav-logout-form">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button type="submit" class="btn btn-secondary btn-sm">Sign out ({{ current_user.name }})</button>
@@ -40,7 +39,8 @@
           {% else %}
             <a href="/admin/manager" {% if active_page == 'manager' %}aria-current="page"{% endif %}>Manager Inbox</a>
             <a href="/admin/ground" {% if active_page == 'ground' %}aria-current="page"{% endif %}>Ground View</a>
-            <a href="/staff.html" {% if active_page == 'staff' %}aria-current="page"{% endif %}>Water Points</a>
+            <a href="/admin/dispensers" {% if active_page == 'staff' %}aria-current="page"{% endif %}>Dispensers</a>
+            <a href="/floors" {% if active_page == 'floors' %}aria-current="page"{% endif %}>Floor Map</a>
             {% if current_user.role == 'admin' %}
               <a href="/admin/users" {% if active_page == 'users' %}aria-current="page"{% endif %}>Users</a>
             {% endif %}
@@ -64,7 +64,7 @@
 
   <footer class="site-footer">
     <div class="container">
-      <p>IPS academic project, FET, Jain (Deemed-to-be University). Information and reporting only. Status is based on student reports and staff checks, not sensors.</p>
+      <p>JU School of Engineering and Technology — All-floor water issue tracker. Status reflects student reports and staff checks.</p>
     </div>
   </footer>
 </body>

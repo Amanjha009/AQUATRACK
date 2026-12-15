@@ -21,41 +21,199 @@ def get_connection(db_path):
     return conn
 
 
+def _parse_legacy_floor(floor_str):
+    s = str(floor_str or "").strip().lower()
+    if not s or s == "other":
+        return None
+    if "ground" in s or s == "0":
+        return 0
+    for ch in s:
+        if ch.isdigit() and 0 <= int(ch) <= 4:
+            return int(ch)
+    return None
+
+
+def _migrate_water_points_to_dispensers(conn):
+    """Safely migrate legacy water_points schema to dispensers while preserving users, complaints, and media."""
+    has_wp = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='water_points'"
+    ).fetchone()
+    has_disp = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='dispensers'"
+    ).fetchone()
+    if not has_wp or has_disp:
+        return
+
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.executescript(
+        """
+        CREATE TABLE dispensers (
+            id TEXT PRIMARY KEY,
+            code TEXT UNIQUE,
+            floor INTEGER NULL CHECK (floor IS NULL OR (floor >= 0 AND floor <= 4)),
+            block TEXT NOT NULL DEFAULT '',
+            room_no TEXT NOT NULL DEFAULT '',
+            room_label TEXT NOT NULL DEFAULT '',
+            description TEXT,
+            lat REAL NULL,
+            lng REAL NULL,
+            accuracy_m REAL NULL,
+            pin_x_pct REAL NULL,
+            pin_y_pct REAL NULL,
+            status TEXT NOT NULL CHECK (status IN ('available', 'empty', 'not_verified')) DEFAULT 'not_verified',
+            status_updated_at TEXT NULL,
+            needs_verification INTEGER NOT NULL DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+
+    wp_cols = {r["name"] for r in conn.execute("PRAGMA table_info(water_points)").fetchall()}
+    rows = conn.execute("SELECT * FROM water_points").fetchall()
+    for r in rows:
+        rd = dict(r)
+        if rd["id"] == "wp-301" or rd.get("is_primary"):
+            continue
+        floor_int = _parse_legacy_floor(rd.get("floor"))
+        code = rd.get("code") if "code" in wp_cols else None
+        needs_ver = int(rd.get("needs_verification", 0)) if "needs_verification" in wp_cols else 0
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO dispensers (
+                id, code, floor, block, room_no, room_label, description,
+                lat, lng, accuracy_m, pin_x_pct, pin_y_pct,
+                status, status_updated_at, needs_verification, is_active, created_at
+            ) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
+            """,
+            (
+                rd["id"],
+                code,
+                floor_int,
+                str(rd.get("landmark") or "")[:30],
+                str(rd.get("name") or "")[:80],
+                rd.get("description"),
+                rd.get("lat"),
+                rd.get("lng"),
+                rd.get("accuracy_m"),
+                rd.get("status") or "not_verified",
+                rd.get("status_updated_at"),
+                needs_ver,
+                int(rd.get("is_active", 1)),
+                rd.get("created_at") or now_iso(),
+            ),
+        )
+
+    if conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='complaints'").fetchone():
+        conn.executescript(
+            """
+            CREATE TABLE complaints_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                student_id INTEGER NOT NULL REFERENCES users(id),
+                station_id TEXT NULL REFERENCES dispensers(id),
+                suggested_location TEXT NULL,
+                category TEXT NOT NULL CHECK (category IN ('empty', 'leakage', 'contamination', 'water_quality', 'broken_tap', 'missing_moved', 'other')),
+                description TEXT NOT NULL,
+                lat REAL NULL,
+                lng REAL NULL,
+                accuracy_m REAL NULL,
+                status TEXT NOT NULL CHECK (status IN ('open', 'assigned', 'in_progress', 'completed_pending_review', 'resolved', 'rejected')) DEFAULT 'open',
+                assigned_to INTEGER NULL REFERENCES users(id),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO complaints_new SELECT id, student_id, CASE WHEN station_id = 'wp-301' THEN NULL ELSE station_id END, NULL, category, description, lat, lng, accuracy_m, status, assigned_to, created_at, updated_at FROM complaints;
+            DROP TABLE complaints;
+            ALTER TABLE complaints_new RENAME TO complaints;
+            """
+        )
+    if conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='reports'").fetchone():
+        conn.executescript(
+            """
+            CREATE TABLE reports_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                water_point_id TEXT NOT NULL REFERENCES dispensers(id),
+                reported_status TEXT NOT NULL CHECK (reported_status = 'empty'),
+                note TEXT,
+                submitted_at TEXT NOT NULL,
+                verification_status TEXT NOT NULL CHECK (verification_status IN ('pending', 'confirmed', 'dismissed', 'resolved')) DEFAULT 'pending',
+                reviewed_at TEXT NULL
+            );
+            INSERT INTO reports_new SELECT id, water_point_id, reported_status, note, submitted_at, verification_status, reviewed_at FROM reports WHERE water_point_id IN (SELECT id FROM dispensers);
+            DROP TABLE reports;
+            ALTER TABLE reports_new RENAME TO reports;
+            """
+        )
+    if conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='status_history'").fetchone():
+        conn.executescript(
+            """
+            CREATE TABLE status_history_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                water_point_id TEXT NOT NULL REFERENCES dispensers(id),
+                old_status TEXT,
+                new_status TEXT NOT NULL,
+                changed_at TEXT NOT NULL,
+                source TEXT NOT NULL CHECK (source IN ('staff_update', 'report_confirmed', 'refilled')),
+                note TEXT
+            );
+            INSERT INTO status_history_new SELECT id, water_point_id, old_status, new_status, changed_at, source, note FROM status_history WHERE water_point_id IN (SELECT id FROM dispensers);
+            DROP TABLE status_history;
+            ALTER TABLE status_history_new RENAME TO status_history;
+            """
+        )
+    if conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='location_history'").fetchone():
+        conn.executescript(
+            """
+            CREATE TABLE location_history_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                water_point_id TEXT NOT NULL REFERENCES dispensers(id),
+                old_lat REAL NULL,
+                old_lng REAL NULL,
+                new_lat REAL NULL,
+                new_lng REAL NULL,
+                source TEXT NULL,
+                changed_at TEXT NOT NULL
+            );
+            INSERT INTO location_history_new SELECT id, water_point_id, old_lat, old_lng, new_lat, new_lng, source, changed_at FROM location_history WHERE water_point_id IN (SELECT id FROM dispensers);
+            DROP TABLE location_history;
+            ALTER TABLE location_history_new RENAME TO location_history;
+            """
+        )
+
+    conn.execute("DROP TABLE water_points")
+    conn.execute("PRAGMA foreign_keys = ON")
+
+
 def init_db(db_path):
     conn = get_connection(db_path)
     try:
         with conn:
+            _migrate_water_points_to_dispensers(conn)
             conn.executescript(
                 """
-                CREATE TABLE IF NOT EXISTS water_points (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    building TEXT NOT NULL,
-                    floor TEXT NOT NULL,
-                    landmark TEXT NOT NULL,
-                    description TEXT,
-                    status TEXT NOT NULL CHECK (status IN ('available', 'empty', 'not_verified')) DEFAULT 'not_verified',
-                    status_updated_at TEXT NULL,
-                    is_primary INTEGER NOT NULL DEFAULT 0,
-                    is_active INTEGER NOT NULL DEFAULT 1,
-                    location_verified INTEGER NOT NULL DEFAULT 0,
-                    is_demo INTEGER NOT NULL DEFAULT 0,
-                    accessible INTEGER NOT NULL DEFAULT 0,
-                    walk_to_min REAL NULL,
-                    collect_min REAL NULL,
-                    walk_back_min REAL NULL,
-                    times_measured_at TEXT NULL,
-                    lat REAL NULL,
-                    lng REAL NULL,
-                    accuracy_m REAL NULL,
-                    position_source TEXT NULL,
-                    position_set_at TEXT NULL,
-                    created_at TEXT NOT NULL
-                );
-
                 CREATE TABLE IF NOT EXISTS schema_version (
                     version INTEGER PRIMARY KEY,
                     applied_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS dispensers (
+                    id TEXT PRIMARY KEY,
+                    code TEXT UNIQUE,
+                    floor INTEGER NULL CHECK (floor IS NULL OR (floor >= 0 AND floor <= 4)),
+                    block TEXT NOT NULL DEFAULT '',
+                    room_no TEXT NOT NULL DEFAULT '',
+                    room_label TEXT NOT NULL DEFAULT '',
+                    description TEXT,
+                    lat REAL NULL,
+                    lng REAL NULL,
+                    accuracy_m REAL NULL,
+                    pin_x_pct REAL NULL,
+                    pin_y_pct REAL NULL,
+                    status TEXT NOT NULL CHECK (status IN ('available', 'empty', 'not_verified')) DEFAULT 'not_verified',
+                    status_updated_at TEXT NULL,
+                    needs_verification INTEGER NOT NULL DEFAULT 0,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS users (
@@ -63,6 +221,8 @@ def init_db(db_path):
                     role TEXT NOT NULL CHECK (role IN ('student', 'ground_staff', 'manager', 'admin')),
                     name TEXT NOT NULL,
                     identifier TEXT NOT NULL UNIQUE,
+                    phone TEXT NULL,
+                    email_invalid INTEGER NOT NULL DEFAULT 0,
                     password_hash TEXT NOT NULL,
                     is_active INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL,
@@ -83,17 +243,12 @@ def init_db(db_path):
                     locked_until TEXT NULL
                 );
 
-                CREATE TABLE IF NOT EXISTS staff_sessions (
-                    token_hash TEXT PRIMARY KEY,
-                    created_at TEXT NOT NULL,
-                    expires_at TEXT NOT NULL
-                );
-
                 CREATE TABLE IF NOT EXISTS complaints (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     student_id INTEGER NOT NULL REFERENCES users(id),
-                    station_id TEXT NULL REFERENCES water_points(id),
-                    category TEXT NOT NULL CHECK (category IN ('empty', 'leakage', 'contamination', 'broken_tap', 'other')),
+                    station_id TEXT NULL REFERENCES dispensers(id),
+                    suggested_location TEXT NULL,
+                    category TEXT NOT NULL CHECK (category IN ('empty', 'leakage', 'contamination', 'water_quality', 'broken_tap', 'missing_moved', 'other')),
                     description TEXT NOT NULL,
                     lat REAL NULL,
                     lng REAL NULL,
@@ -127,7 +282,7 @@ def init_db(db_path):
 
                 CREATE TABLE IF NOT EXISTS location_history (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    water_point_id TEXT NOT NULL REFERENCES water_points(id),
+                    water_point_id TEXT NOT NULL REFERENCES dispensers(id),
                     old_lat REAL NULL,
                     old_lng REAL NULL,
                     new_lat REAL NULL,
@@ -138,7 +293,7 @@ def init_db(db_path):
 
                 CREATE TABLE IF NOT EXISTS reports (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    water_point_id TEXT NOT NULL REFERENCES water_points(id),
+                    water_point_id TEXT NOT NULL REFERENCES dispensers(id),
                     reported_status TEXT NOT NULL CHECK (reported_status = 'empty'),
                     note TEXT,
                     submitted_at TEXT NOT NULL,
@@ -148,7 +303,7 @@ def init_db(db_path):
 
                 CREATE TABLE IF NOT EXISTS status_history (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    water_point_id TEXT NOT NULL REFERENCES water_points(id),
+                    water_point_id TEXT NOT NULL REFERENCES dispensers(id),
                     old_status TEXT,
                     new_status TEXT NOT NULL,
                     changed_at TEXT NOT NULL,
@@ -157,32 +312,12 @@ def init_db(db_path):
                 );
                 """
             )
-            cols = {
-                row["name"]
-                for row in conn.execute("PRAGMA table_info(water_points)").fetchall()
-            }
-            if "lat" not in cols:
-                conn.execute("ALTER TABLE water_points ADD COLUMN lat REAL NULL")
-            if "lng" not in cols:
-                conn.execute("ALTER TABLE water_points ADD COLUMN lng REAL NULL")
-            if "accuracy_m" not in cols:
-                conn.execute("ALTER TABLE water_points ADD COLUMN accuracy_m REAL NULL")
-            if "position_source" not in cols:
-                conn.execute("ALTER TABLE water_points ADD COLUMN position_source TEXT NULL")
-            if "position_set_at" not in cols:
-                conn.execute("ALTER TABLE water_points ADD COLUMN position_set_at TEXT NULL")
-            if "code" not in cols:
-                conn.execute("ALTER TABLE water_points ADD COLUMN code TEXT NULL")
-            if "needs_verification" not in cols:
-                conn.execute("ALTER TABLE water_points ADD COLUMN needs_verification INTEGER NOT NULL DEFAULT 0")
-            conn.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_water_points_code ON water_points(code) WHERE code IS NOT NULL"
-            )
 
-            ucols = {
-                row["name"]
-                for row in conn.execute("PRAGMA table_info(users)").fetchall()
-            }
+            ccols = {r["name"] for r in conn.execute("PRAGMA table_info(complaints)").fetchall()}
+            if "suggested_location" not in ccols:
+                conn.execute("ALTER TABLE complaints ADD COLUMN suggested_location TEXT NULL")
+
+            ucols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
             if "phone" not in ucols:
                 conn.execute("ALTER TABLE users ADD COLUMN phone TEXT NULL")
             if "email_invalid" not in ucols:
@@ -194,12 +329,11 @@ def init_db(db_path):
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_identifier_lower ON users(lower(identifier))"
             )
 
-            # Safe migration of existing student emails and staff phones
             student_rows = conn.execute(
                 "SELECT id, identifier FROM users WHERE role = 'student'"
             ).fetchall()
             for sr in student_rows:
-                norm_email, err = normalize_student_email(sr["identifier"])
+                norm_email, _ = normalize_student_email(sr["identifier"])
                 if norm_email:
                     if norm_email != sr["identifier"]:
                         conn.execute(
@@ -224,9 +358,8 @@ def init_db(db_path):
                             (norm_phone, norm_phone, st["id"]),
                         )
 
-            _seed_primary_if_empty(conn)
             conn.execute(
-                "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (1, ?)",
+                "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (4, ?)",
                 (now_iso(),),
             )
     finally:
@@ -236,156 +369,258 @@ def init_db(db_path):
             os.chmod(db_path, 0o600)
     except OSError:
         pass
-
-
-def _seed_primary_if_empty(conn):
-    count = conn.execute("SELECT COUNT(*) AS c FROM water_points").fetchone()["c"]
-    if count == 0:
-        conn.execute(
-            """
-            INSERT INTO water_points (
-                id, name, building, floor, landmark, description,
-                status, status_updated_at, is_primary, is_active,
-                location_verified, is_demo, accessible,
-                walk_to_min, collect_min, walk_back_min, times_measured_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                "wp-301",
-                "Water point near Classroom 301",
-                "To be verified",
-                "3rd floor",
-                "Classroom 301",
-                None,
-                "not_verified",
-                None,
-                1,
-                1,
-                0,
-                0,
-                0,
-                None,
-                None,
-                None,
-                None,
-                now_iso(),
-            ),
-        )
 
 
 def reset_db(db_path):
     conn = get_connection(db_path)
     try:
         with conn:
+            conn.execute("DELETE FROM complaint_events")
+            conn.execute("DELETE FROM complaint_media")
+            conn.execute("DELETE FROM complaints")
             conn.execute("DELETE FROM status_history")
+            conn.execute("DELETE FROM location_history")
             conn.execute("DELETE FROM reports")
-            conn.execute("DELETE FROM water_points")
-            _seed_primary_if_empty(conn)
-            conn.execute(
-                "INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (1, ?)",
-                (now_iso(),),
-            )
+            conn.execute("DELETE FROM dispensers")
     finally:
         conn.close()
-    try:
-        if os.path.exists(db_path):
-            os.chmod(db_path, 0o600)
-    except OSError:
-        pass
 
 
-def _format_point(conn, row):
+def floor_label_text(floor):
+    if floor is None:
+        return "Floor unknown"
+    if int(floor) == 0:
+        return "Ground floor"
+    if int(floor) == 1:
+        return "1st floor"
+    if int(floor) == 2:
+        return "2nd floor"
+    if int(floor) == 3:
+        return "3rd floor"
+    return f"{int(floor)}th floor"
+
+
+def _format_dispenser(conn, row):
     if row is None:
         return None
     pt = dict(row)
-    pending_count = conn.execute(
+    pending_reports = conn.execute(
         "SELECT COUNT(*) AS c FROM reports WHERE water_point_id = ? AND verification_status = 'pending'",
         (pt["id"],),
     ).fetchone()["c"]
-    computed = compute_display_status(pt, pending_count)
+    open_complaints = conn.execute(
+        "SELECT COUNT(*) AS c FROM complaints WHERE station_id = ? AND status NOT IN ('resolved', 'rejected')",
+        (pt["id"],),
+    ).fetchone()["c"]
+    computed = compute_display_status(pt, pending_reports)
 
-    w1 = pt["walk_to_min"]
-    c = pt["collect_min"]
-    w2 = pt["walk_back_min"]
-    trip_minutes = (
-        round(float(w1) + float(c) + float(w2), 2)
-        if (w1 is not None and c is not None and w2 is not None)
-        else None
-    )
     refill_row = conn.execute(
         "SELECT changed_at FROM status_history WHERE water_point_id = ? AND source = 'refilled' ORDER BY changed_at DESC, id DESC LIMIT 1",
         (pt["id"],),
     ).fetchone()
     last_refilled_at = refill_row["changed_at"] if refill_row else None
 
-    show_position = (
-        bool(pt["is_active"])
-        and bool(pt["location_verified"])
-        and pt.get("lat") is not None
-        and pt.get("lng") is not None
-    )
+    fl = pt.get("floor")
+    room_no = pt.get("room_no") or ""
+    room_label = pt.get("room_label") or ""
+    code = pt.get("code") or pt["id"]
+    if fl is not None and room_no:
+        display_name = f"{floor_label_text(fl)} · Room {room_no}"
+        if room_label:
+            display_name += f" — {room_label}"
+    else:
+        display_name = room_label or code
 
     return {
         "id": pt["id"],
-        "name": pt["name"],
-        "building": pt["building"],
-        "floor": pt["floor"],
-        "landmark": pt["landmark"],
-        "description": pt["description"],
+        "code": code,
+        "floor": fl,
+        "floor_label": floor_label_text(fl),
+        "block": pt.get("block") or "",
+        "room_no": room_no,
+        "room_label": room_label,
+        "name": display_name,
+        "description": pt.get("description"),
         "status": pt["status"],
         "display_status": computed["display_status"],
         "display_label": computed["display_label"],
         "status_updated_at": pt["status_updated_at"],
         "is_stale": computed["is_stale"],
-        "is_primary": bool(pt["is_primary"]),
-        "is_demo": bool(pt["is_demo"]),
-        "location_verified": bool(pt["location_verified"]),
-        "pending_report_count": computed["pending_report_count"],
-        "accessible": bool(pt["accessible"]),
-        "walk_to_min": w1,
-        "collect_min": c,
-        "walk_back_min": w2,
-        "trip_minutes": trip_minutes,
-        "times_measured_at": pt["times_measured_at"],
-        "last_refilled_at": last_refilled_at,
-        "lat": pt.get("lat") if show_position else None,
-        "lng": pt.get("lng") if show_position else None,
-        "accuracy_m": pt.get("accuracy_m") if show_position else None,
-        "position_source": pt.get("position_source") if show_position else None,
-        "position_set_at": pt.get("position_set_at") if show_position else None,
-        "code": pt.get("code"),
         "needs_verification": bool(pt.get("needs_verification", 0)),
+        "pending_report_count": computed["pending_report_count"],
+        "open_complaint_count": open_complaints,
+        "last_refilled_at": last_refilled_at,
+        "lat": pt.get("lat"),
+        "lng": pt.get("lng"),
+        "accuracy_m": pt.get("accuracy_m"),
+        "pin_x_pct": pt.get("pin_x_pct"),
+        "pin_y_pct": pt.get("pin_y_pct"),
     }
 
 
-def list_active_water_points(db_path):
+def list_active_dispensers(db_path, floor=None, placed_only=False):
     conn = get_connection(db_path)
     try:
         rows = conn.execute(
-            "SELECT * FROM water_points WHERE is_active = 1 ORDER BY is_primary DESC, name ASC"
+            """
+            SELECT * FROM dispensers
+            WHERE is_active = 1
+              AND (? IS NULL OR floor = ?)
+              AND (? = 0 OR (floor IS NOT NULL AND room_no != ''))
+            ORDER BY CASE WHEN floor IS NULL THEN 99 ELSE floor END ASC, room_no ASC, code ASC
+            """,
+            (floor, floor, 1 if placed_only else 0),
         ).fetchall()
-        return [_format_point(conn, r) for r in rows]
+        return [_format_dispenser(conn, r) for r in rows]
     finally:
         conn.close()
 
 
-def get_primary_water_point(db_path):
+def get_dispenser_by_id(db_path, dispenser_id):
     conn = get_connection(db_path)
     try:
         row = conn.execute(
-            "SELECT * FROM water_points WHERE is_active = 1 AND is_primary = 1 LIMIT 1"
+            "SELECT * FROM dispensers WHERE id = ? AND is_active = 1",
+            (dispenser_id,),
         ).fetchone()
-        return _format_point(conn, row)
+        return _format_dispenser(conn, row)
     finally:
         conn.close()
 
 
-def create_report(db_path, water_point_id, note):
+def create_dispenser(db_path, payload):
+    conn = get_connection(db_path)
+    try:
+        disp_id = f"wp-{secrets.token_hex(3)}"
+        code = payload.get("code") or disp_id.upper()
+        ts = now_iso()
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO dispensers (
+                    id, code, floor, block, room_no, room_label, description,
+                    lat, lng, accuracy_m, pin_x_pct, pin_y_pct,
+                    status, status_updated_at, needs_verification, is_active, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_verified', NULL, ?, 1, ?)
+                """,
+                (
+                    disp_id,
+                    code,
+                    payload.get("floor"),
+                    payload.get("block", ""),
+                    payload.get("room_no", ""),
+                    payload.get("room_label", ""),
+                    payload.get("description"),
+                    payload.get("lat"),
+                    payload.get("lng"),
+                    payload.get("accuracy_m"),
+                    payload.get("pin_x_pct"),
+                    payload.get("pin_y_pct"),
+                    int(payload.get("needs_verification", 0)),
+                    ts,
+                ),
+            )
+        row = conn.execute("SELECT * FROM dispensers WHERE id = ?", (disp_id,)).fetchone()
+        return _format_dispenser(conn, row)
+    finally:
+        conn.close()
+
+
+def update_dispenser(db_path, dispenser_id, payload):
     conn = get_connection(db_path)
     try:
         point = conn.execute(
-            "SELECT id FROM water_points WHERE id = ? AND is_active = 1",
-            (water_point_id,),
+            "SELECT * FROM dispensers WHERE id = ? AND is_active = 1", (dispenser_id,)
+        ).fetchone()
+        if not point:
+            return None, "not_found"
+        with conn:
+            conn.execute(
+                """
+                UPDATE dispensers
+                SET code = COALESCE(?, code),
+                    floor = ?,
+                    block = ?,
+                    room_no = ?,
+                    room_label = ?,
+                    description = ?,
+                    lat = ?,
+                    lng = ?,
+                    needs_verification = ?
+                WHERE id = ?
+                """,
+                (
+                    payload.get("code"),
+                    payload.get("floor"),
+                    payload.get("block", ""),
+                    payload.get("room_no", ""),
+                    payload.get("room_label", ""),
+                    payload.get("description"),
+                    payload.get("lat"),
+                    payload.get("lng"),
+                    int(payload.get("needs_verification", 0)),
+                    dispenser_id,
+                ),
+            )
+        updated = conn.execute("SELECT * FROM dispensers WHERE id = ?", (dispenser_id,)).fetchone()
+        return _format_dispenser(conn, updated), None
+    finally:
+        conn.close()
+
+
+def update_dispenser_pin(db_path, dispenser_id, pin_x_pct, pin_y_pct):
+    conn = get_connection(db_path)
+    try:
+        point = conn.execute(
+            "SELECT * FROM dispensers WHERE id = ? AND is_active = 1", (dispenser_id,)
+        ).fetchone()
+        if not point:
+            return None, "not_found"
+        with conn:
+            conn.execute(
+                "UPDATE dispensers SET pin_x_pct = ?, pin_y_pct = ? WHERE id = ?",
+                (pin_x_pct, pin_y_pct, dispenser_id),
+            )
+        updated = conn.execute("SELECT * FROM dispensers WHERE id = ?", (dispenser_id,)).fetchone()
+        return _format_dispenser(conn, updated), None
+    finally:
+        conn.close()
+
+
+def soft_delete_dispenser(db_path, dispenser_id):
+    conn = get_connection(db_path)
+    try:
+        point = conn.execute(
+            "SELECT * FROM dispensers WHERE id = ? AND is_active = 1", (dispenser_id,)
+        ).fetchone()
+        if not point:
+            return "not_found"
+        with conn:
+            conn.execute("UPDATE dispensers SET is_active = 0 WHERE id = ?", (dispenser_id,))
+        return None
+    finally:
+        conn.close()
+
+
+def confirm_dispenser_verification(db_path, dispenser_id):
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            cur = conn.execute(
+                "UPDATE dispensers SET needs_verification = 0 WHERE id = ? AND is_active = 1",
+                (dispenser_id,),
+            )
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def create_report(db_path, dispenser_id, note):
+    conn = get_connection(db_path)
+    try:
+        point = conn.execute(
+            "SELECT id FROM dispensers WHERE id = ? AND is_active = 1",
+            (dispenser_id,),
         ).fetchone()
         if not point:
             return None, "not_found"
@@ -394,13 +629,13 @@ def create_report(db_path, water_point_id, note):
         with conn:
             cur = conn.execute(
                 "INSERT INTO reports (water_point_id, reported_status, note, submitted_at, verification_status) VALUES (?, 'empty', ?, ?, 'pending')",
-                (water_point_id, note, ts),
+                (dispenser_id, note, ts),
             )
             report_id = cur.lastrowid
 
         return {
             "id": report_id,
-            "water_point_id": water_point_id,
+            "water_point_id": dispenser_id,
             "submitted_at": ts,
             "verification_status": "pending",
         }, None
@@ -413,10 +648,10 @@ def list_public_pending_reports(db_path):
     try:
         rows = conn.execute(
             """
-            SELECT r.id, w.name AS water_point_name, r.submitted_at
+            SELECT r.id, COALESCE(d.room_label, d.code) AS water_point_name, r.submitted_at
             FROM reports r
-            JOIN water_points w ON w.id = r.water_point_id
-            WHERE r.verification_status = 'pending' AND w.is_active = 1
+            JOIN dispensers d ON d.id = r.water_point_id
+            WHERE r.verification_status = 'pending' AND d.is_active = 1
             ORDER BY r.submitted_at DESC, r.id DESC
             """
         ).fetchall()
@@ -431,22 +666,26 @@ def list_staff_reports(db_path, verification="pending"):
         if verification == "all":
             rows = conn.execute(
                 """
-                SELECT r.id, r.water_point_id, w.name AS water_point_name,
+                SELECT r.id, r.water_point_id,
+                       COALESCE(d.room_label, d.code) AS water_point_name,
+                       d.floor, d.room_no,
                        r.reported_status, r.note, r.submitted_at,
                        r.verification_status, r.reviewed_at
                 FROM reports r
-                JOIN water_points w ON w.id = r.water_point_id
+                JOIN dispensers d ON d.id = r.water_point_id
                 ORDER BY r.submitted_at DESC, r.id DESC
                 """
             ).fetchall()
         else:
             rows = conn.execute(
                 """
-                SELECT r.id, r.water_point_id, w.name AS water_point_name,
+                SELECT r.id, r.water_point_id,
+                       COALESCE(d.room_label, d.code) AS water_point_name,
+                       d.floor, d.room_no,
                        r.reported_status, r.note, r.submitted_at,
                        r.verification_status, r.reviewed_at
                 FROM reports r
-                JOIN water_points w ON w.id = r.water_point_id
+                JOIN dispensers d ON d.id = r.water_point_id
                 WHERE r.verification_status = 'pending'
                 ORDER BY r.submitted_at DESC, r.id DESC
                 """
@@ -466,7 +705,7 @@ def confirm_report(db_path, report_id):
             return None, "conflict"
 
         point = conn.execute(
-            "SELECT * FROM water_points WHERE id = ?", (report["water_point_id"],)
+            "SELECT * FROM dispensers WHERE id = ?", (report["water_point_id"],)
         ).fetchone()
         ts = now_iso()
 
@@ -476,7 +715,7 @@ def confirm_report(db_path, report_id):
                 (ts, report["water_point_id"]),
             )
             conn.execute(
-                "UPDATE water_points SET status = 'empty', status_updated_at = ? WHERE id = ?",
+                "UPDATE dispensers SET status = 'empty', status_updated_at = ? WHERE id = ?",
                 (ts, report["water_point_id"]),
             )
             conn.execute(
@@ -490,9 +729,9 @@ def confirm_report(db_path, report_id):
             )
 
         updated = conn.execute(
-            "SELECT * FROM water_points WHERE id = ?", (report["water_point_id"],)
+            "SELECT * FROM dispensers WHERE id = ?", (report["water_point_id"],)
         ).fetchone()
-        return _format_point(conn, updated), None
+        return _format_dispenser(conn, updated), None
     finally:
         conn.close()
 
@@ -518,11 +757,11 @@ def dismiss_report(db_path, report_id):
         conn.close()
 
 
-def mark_refilled(db_path, wp_id):
+def mark_refilled(db_path, dispenser_id):
     conn = get_connection(db_path)
     try:
         point = conn.execute(
-            "SELECT * FROM water_points WHERE id = ? AND is_active = 1", (wp_id,)
+            "SELECT * FROM dispensers WHERE id = ? AND is_active = 1", (dispenser_id,)
         ).fetchone()
         if not point:
             return None, "not_found"
@@ -530,29 +769,29 @@ def mark_refilled(db_path, wp_id):
         ts = now_iso()
         with conn:
             conn.execute(
-                "UPDATE water_points SET status = 'available', status_updated_at = ? WHERE id = ?",
-                (ts, wp_id),
+                "UPDATE dispensers SET status = 'available', status_updated_at = ? WHERE id = ?",
+                (ts, dispenser_id),
             )
             conn.execute(
                 "UPDATE reports SET verification_status = 'resolved', reviewed_at = ? WHERE water_point_id = ? AND verification_status = 'pending'",
-                (ts, wp_id),
+                (ts, dispenser_id),
             )
             conn.execute(
                 "INSERT INTO status_history (water_point_id, old_status, new_status, changed_at, source, note) VALUES (?, ?, 'available', ?, 'refilled', ?)",
-                (wp_id, point["status"], ts, "Marked refilled by staff"),
+                (dispenser_id, point["status"], ts, "Marked refilled by staff"),
             )
 
-        updated = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
-        return _format_point(conn, updated), None
+        updated = conn.execute("SELECT * FROM dispensers WHERE id = ?", (dispenser_id,)).fetchone()
+        return _format_dispenser(conn, updated), None
     finally:
         conn.close()
 
 
-def set_point_status(db_path, wp_id, status, note):
+def set_dispenser_status(db_path, dispenser_id, status, note):
     conn = get_connection(db_path)
     try:
         point = conn.execute(
-            "SELECT * FROM water_points WHERE id = ? AND is_active = 1", (wp_id,)
+            "SELECT * FROM dispensers WHERE id = ? AND is_active = 1", (dispenser_id,)
         ).fetchone()
         if not point:
             return None, "not_found"
@@ -560,247 +799,52 @@ def set_point_status(db_path, wp_id, status, note):
         ts = now_iso()
         with conn:
             conn.execute(
-                "UPDATE water_points SET status = ?, status_updated_at = ? WHERE id = ?",
-                (status, ts, wp_id),
+                "UPDATE dispensers SET status = ?, status_updated_at = ? WHERE id = ?",
+                (status, ts, dispenser_id),
             )
             conn.execute(
                 "UPDATE reports SET verification_status = 'resolved', reviewed_at = ? WHERE water_point_id = ? AND verification_status = 'pending'",
-                (ts, wp_id),
+                (ts, dispenser_id),
             )
             conn.execute(
                 "INSERT INTO status_history (water_point_id, old_status, new_status, changed_at, source, note) VALUES (?, ?, ?, ?, 'staff_update', ?)",
-                (wp_id, point["status"], status, ts, note),
+                (dispenser_id, point["status"], status, ts, note),
             )
 
-        updated = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
-        return _format_point(conn, updated), None
+        updated = conn.execute("SELECT * FROM dispensers WHERE id = ?", (dispenser_id,)).fetchone()
+        return _format_dispenser(conn, updated), None
     finally:
         conn.close()
 
 
-def create_water_point(db_path, payload, is_demo=0):
+def list_history(db_path, dispenser_id=None):
     conn = get_connection(db_path)
     try:
-        wp_id = f"wp-{secrets.token_hex(3)}"
-        ts = now_iso()
-        all_measured = (
-            payload["walk_to_min"] is not None
-            and payload["collect_min"] is not None
-            and payload["walk_back_min"] is not None
-        )
-        measured_at = ts if all_measured else None
-
-        has_pos = payload.get("lat") is not None and payload.get("lng") is not None
-        pos_at = ts if has_pos else None
-
-        with conn:
-            conn.execute(
-                """
-                INSERT INTO water_points (
-                    id, name, building, floor, landmark, description,
-                    status, status_updated_at, is_primary, is_active,
-                    location_verified, is_demo, accessible,
-                    walk_to_min, collect_min, walk_back_min, times_measured_at,
-                    lat, lng, accuracy_m, position_source, position_set_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'not_verified', NULL, 0, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    wp_id,
-                    payload["name"],
-                    payload["building"],
-                    payload["floor"],
-                    payload["landmark"],
-                    payload["description"],
-                    1 if is_demo else 0,
-                    payload["accessible"],
-                    payload["walk_to_min"],
-                    payload["collect_min"],
-                    payload["walk_back_min"],
-                    measured_at,
-                    payload.get("lat"),
-                    payload.get("lng"),
-                    payload.get("accuracy_m"),
-                    payload.get("position_source"),
-                    pos_at,
-                    ts,
-                ),
-            )
-            if has_pos:
-                conn.execute(
-                    "INSERT INTO location_history (water_point_id, old_lat, old_lng, new_lat, new_lng, source, changed_at) VALUES (?, NULL, NULL, ?, ?, ?, ?)",
-                    (wp_id, payload["lat"], payload["lng"], payload.get("position_source"), ts),
-                )
-
-        row = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
-        return _format_point(conn, row)
-    finally:
-        conn.close()
-
-
-def update_water_point(db_path, wp_id, payload):
-    conn = get_connection(db_path)
-    try:
-        point = conn.execute(
-            "SELECT * FROM water_points WHERE id = ? AND is_active = 1", (wp_id,)
-        ).fetchone()
-        if not point:
-            return None, "not_found"
-
-        all_measured = (
-            payload["walk_to_min"] is not None
-            and payload["collect_min"] is not None
-            and payload["walk_back_min"] is not None
-        )
-        measured_at = now_iso() if all_measured else None
-
-        ts = now_iso()
-        has_pos = payload.get("lat") is not None and payload.get("lng") is not None
-        new_lat = payload.get("lat") if has_pos else point["lat"]
-        new_lng = payload.get("lng") if has_pos else point["lng"]
-        new_acc = payload.get("accuracy_m") if has_pos else point["accuracy_m"]
-        new_src = payload.get("position_source") if has_pos else point["position_source"]
-        new_pos_at = ts if has_pos else point["position_set_at"]
-
-        with conn:
-            conn.execute(
-                """
-                UPDATE water_points
-                SET name = ?, building = ?, floor = ?, landmark = ?, description = ?,
-                    accessible = ?, walk_to_min = ?, collect_min = ?, walk_back_min = ?,
-                    times_measured_at = ?, lat = ?, lng = ?, accuracy_m = ?,
-                    position_source = ?, position_set_at = ?
-                WHERE id = ?
-                """,
-                (
-                    payload["name"],
-                    payload["building"],
-                    payload["floor"],
-                    payload["landmark"],
-                    payload["description"],
-                    payload["accessible"],
-                    payload["walk_to_min"],
-                    payload["collect_min"],
-                    payload["walk_back_min"],
-                    measured_at,
-                    new_lat,
-                    new_lng,
-                    new_acc,
-                    new_src,
-                    new_pos_at,
-                    wp_id,
-                ),
-            )
-            if has_pos and (new_lat != point["lat"] or new_lng != point["lng"]):
-                conn.execute(
-                    "INSERT INTO location_history (water_point_id, old_lat, old_lng, new_lat, new_lng, source, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (wp_id, point["lat"], point["lng"], new_lat, new_lng, new_src, ts),
-                )
-
-        updated = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
-        return _format_point(conn, updated), None
-    finally:
-        conn.close()
-
-
-def soft_delete_water_point(db_path, wp_id):
-    conn = get_connection(db_path)
-    try:
-        point = conn.execute(
-            "SELECT * FROM water_points WHERE id = ? AND is_active = 1", (wp_id,)
-        ).fetchone()
-        if not point:
-            return "not_found"
-        if point["is_primary"]:
-            return "forbidden_primary"
-        with conn:
-            conn.execute("UPDATE water_points SET is_active = 0 WHERE id = ?", (wp_id,))
-        return None
-    finally:
-        conn.close()
-
-
-def list_history(db_path, water_point_id=None):
-    conn = get_connection(db_path)
-    try:
-        if water_point_id:
+        if dispenser_id:
             rows = conn.execute(
                 """
-                SELECT h.id, h.water_point_id, w.name AS water_point_name,
+                SELECT h.id, h.water_point_id,
+                       COALESCE(d.room_label, d.code) AS water_point_name,
                        h.old_status, h.new_status, h.changed_at, h.source, h.note
                 FROM status_history h
-                JOIN water_points w ON w.id = h.water_point_id
+                JOIN dispensers d ON d.id = h.water_point_id
                 WHERE h.water_point_id = ?
                 ORDER BY h.changed_at DESC, h.id DESC
                 """,
-                (water_point_id,),
+                (dispenser_id,),
             ).fetchall()
         else:
             rows = conn.execute(
                 """
-                SELECT h.id, h.water_point_id, w.name AS water_point_name,
+                SELECT h.id, h.water_point_id,
+                       COALESCE(d.room_label, d.code) AS water_point_name,
                        h.old_status, h.new_status, h.changed_at, h.source, h.note
                 FROM status_history h
-                JOIN water_points w ON w.id = h.water_point_id
+                JOIN dispensers d ON d.id = h.water_point_id
                 ORDER BY h.changed_at DESC, h.id DESC
                 """
             ).fetchall()
         return [dict(r) for r in rows]
-    finally:
-        conn.close()
-
-
-def clear_water_point_location(db_path, wp_id):
-    conn = get_connection(db_path)
-    try:
-        point = conn.execute(
-            "SELECT * FROM water_points WHERE id = ? AND is_active = 1", (wp_id,)
-        ).fetchone()
-        if not point:
-            return None, "not_found"
-        ts = now_iso()
-        with conn:
-            conn.execute(
-                "UPDATE water_points SET lat = NULL, lng = NULL, accuracy_m = NULL, position_source = NULL, position_set_at = NULL WHERE id = ?",
-                (wp_id,),
-            )
-            if point["lat"] is not None or point["lng"] is not None:
-                conn.execute(
-                    "INSERT INTO location_history (water_point_id, old_lat, old_lng, new_lat, new_lng, source, changed_at) VALUES (?, ?, ?, NULL, NULL, 'cleared', ?)",
-                    (wp_id, point["lat"], point["lng"], ts),
-                )
-        updated = conn.execute("SELECT * FROM water_points WHERE id = ?", (wp_id,)).fetchone()
-        return _format_point(conn, updated), None
-    finally:
-        conn.close()
-
-
-def create_staff_session(db_path, token_hash, created_at, expires_at):
-    conn = get_connection(db_path)
-    try:
-        with conn:
-            conn.execute("DELETE FROM staff_sessions WHERE expires_at <= ?", (created_at,))
-            conn.execute(
-                "INSERT INTO staff_sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)",
-                (token_hash, created_at, expires_at),
-            )
-    finally:
-        conn.close()
-
-
-def is_staff_session_valid(db_path, token_hash, now_str):
-    conn = get_connection(db_path)
-    try:
-        row = conn.execute(
-            "SELECT expires_at FROM staff_sessions WHERE token_hash = ?",
-            (token_hash,),
-        ).fetchone()
-        if not row:
-            return False
-        if row["expires_at"] <= now_str:
-            with conn:
-                conn.execute("DELETE FROM staff_sessions WHERE token_hash = ?", (token_hash,))
-            return False
-        return True
     finally:
         conn.close()
 
@@ -979,7 +1023,6 @@ def purge_expired_sessions(db_path, now_str):
 
 
 def check_login_throttle(db_path, key):
-    """Returns (is_locked, retry_after_seconds)."""
     conn = get_connection(db_path)
     try:
         row = conn.execute(
@@ -1052,13 +1095,24 @@ def reset_login_throttle(db_path, key):
 # --- Complaints, Media, and Events ---
 
 
-def create_complaint(db_path, student_id, station_id, category, description, lat, lng, accuracy_m, media_items):
+def create_complaint(
+    db_path,
+    student_id,
+    dispenser_id,
+    category,
+    description,
+    lat,
+    lng,
+    accuracy_m,
+    media_items,
+    suggested_location=None,
+):
     conn = get_connection(db_path)
     try:
-        if station_id is not None:
+        if dispenser_id is not None:
             station = conn.execute(
-                "SELECT id FROM water_points WHERE id = ? AND is_active = 1",
-                (station_id,),
+                "SELECT id FROM dispensers WHERE id = ? AND is_active = 1",
+                (dispenser_id,),
             ).fetchone()
             if not station:
                 return None, "station_not_found"
@@ -1068,11 +1122,22 @@ def create_complaint(db_path, student_id, station_id, category, description, lat
             cur = conn.execute(
                 """
                 INSERT INTO complaints (
-                    student_id, station_id, category, description,
+                    student_id, station_id, suggested_location, category, description,
                     lat, lng, accuracy_m, status, assigned_to, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, ?, ?)
                 """,
-                (student_id, station_id, category, description, lat, lng, accuracy_m, ts, ts),
+                (
+                    student_id,
+                    dispenser_id,
+                    suggested_location,
+                    category,
+                    description,
+                    lat,
+                    lng,
+                    accuracy_m,
+                    ts,
+                    ts,
+                ),
             )
             cid = cur.lastrowid
             for item in media_items:
@@ -1096,16 +1161,36 @@ def create_complaint(db_path, student_id, station_id, category, description, lat
         conn.close()
 
 
+def _format_complaint_row(row):
+    comp = dict(row)
+    fl = comp.get("dispenser_floor")
+    room_no = comp.get("dispenser_room_no") or ""
+    room_label = comp.get("dispenser_room_label") or ""
+    if fl is not None and room_no:
+        loc_str = f"{floor_label_text(fl)} · Room {room_no}"
+        if room_label:
+            loc_str += f" ({room_label})"
+        comp["station_name"] = loc_str
+    elif comp.get("suggested_location"):
+        comp["station_name"] = f"Suggested: {comp['suggested_location']}"
+    else:
+        comp["station_name"] = "Unlisted location"
+    return comp
+
+
 def get_complaint_by_id(db_path, complaint_id):
     conn = get_connection(db_path)
     try:
         row = conn.execute(
             """
-            SELECT c.*, COALESCE(w.name, 'Other / unlisted location') AS station_name,
+            SELECT c.*,
+                   d.code AS dispenser_code, d.floor AS dispenser_floor,
+                   d.block AS dispenser_block, d.room_no AS dispenser_room_no,
+                   d.room_label AS dispenser_room_label,
                    s.name AS student_name, s.identifier AS student_identifier,
                    g.name AS assigned_name
             FROM complaints c
-            LEFT JOIN water_points w ON w.id = c.station_id
+            LEFT JOIN dispensers d ON d.id = c.station_id
             JOIN users s ON s.id = c.student_id
             LEFT JOIN users g ON g.id = c.assigned_to
             WHERE c.id = ?
@@ -1114,7 +1199,7 @@ def get_complaint_by_id(db_path, complaint_id):
         ).fetchone()
         if not row:
             return None
-        comp = dict(row)
+        comp = _format_complaint_row(row)
         media = conn.execute(
             """
             SELECT m.*, u.name AS uploader_name
@@ -1142,17 +1227,30 @@ def get_complaint_by_id(db_path, complaint_id):
         conn.close()
 
 
-def list_complaints(db_path, student_id=None, assigned_to=None, status=None, station_id=None, date_prefix=None):
+def list_complaints(
+    db_path,
+    student_id=None,
+    assigned_to=None,
+    status=None,
+    station_id=None,
+    date_prefix=None,
+    floor=None,
+    room_no=None,
+):
     conn = get_connection(db_path)
     try:
         date_like = f"{date_prefix}%" if date_prefix else None
+        room_like = f"%{room_no}%" if room_no else None
         rows = conn.execute(
             """
-            SELECT c.*, COALESCE(w.name, 'Other / unlisted location') AS station_name,
+            SELECT c.*,
+                   d.code AS dispenser_code, d.floor AS dispenser_floor,
+                   d.block AS dispenser_block, d.room_no AS dispenser_room_no,
+                   d.room_label AS dispenser_room_label,
                    s.name AS student_name, s.identifier AS student_identifier,
                    g.name AS assigned_name
             FROM complaints c
-            LEFT JOIN water_points w ON w.id = c.station_id
+            LEFT JOIN dispensers d ON d.id = c.station_id
             JOIN users s ON s.id = c.student_id
             LEFT JOIN users g ON g.id = c.assigned_to
             WHERE (? IS NULL OR c.student_id = ?)
@@ -1160,6 +1258,8 @@ def list_complaints(db_path, student_id=None, assigned_to=None, status=None, sta
               AND (? IS NULL OR c.status = ?)
               AND (? IS NULL OR c.station_id = ?)
               AND (? IS NULL OR c.created_at LIKE ?)
+              AND (? IS NULL OR d.floor = ?)
+              AND (? IS NULL OR d.room_no LIKE ?)
             ORDER BY c.updated_at DESC, c.id DESC
             """,
             (
@@ -1168,9 +1268,11 @@ def list_complaints(db_path, student_id=None, assigned_to=None, status=None, sta
                 status, status,
                 station_id, station_id,
                 date_like, date_like,
+                floor, floor,
+                room_like, room_like,
             ),
         ).fetchall()
-        return [dict(r) for r in rows]
+        return [_format_complaint_row(r) for r in rows]
     finally:
         conn.close()
 
@@ -1304,7 +1406,6 @@ def get_media_with_complaint(db_path, file_key):
 
 
 def purge_closed_complaint_media(db_path, upload_dir, retention_days=30):
-    """Delete stored media files for closed complaints older than retention_days."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=int(retention_days))).strftime(
         "%Y-%m-%dT%H:%M:%SZ"
     )
@@ -1331,18 +1432,5 @@ def purge_closed_complaint_media(db_path, upload_dir, retention_days=30):
                 conn.execute("DELETE FROM complaint_media WHERE id = ?", (r["id"],))
                 removed += 1
         return removed
-    finally:
-        conn.close()
-
-
-def confirm_water_point_verification(db_path, wp_id):
-    conn = get_connection(db_path)
-    try:
-        with conn:
-            cur = conn.execute(
-                "UPDATE water_points SET needs_verification = 0 WHERE id = ? AND is_active = 1",
-                (wp_id,),
-            )
-        return cur.rowcount > 0
     finally:
         conn.close()

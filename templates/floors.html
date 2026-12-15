@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Floor Map — AquaTrack{% endblock %}
+
+{% block content %}
+<section class="page-head flex-between">
+  <div>
+    <h1>College Floor Map</h1>
+    <p class="muted">JU School of Engineering and Technology — select a floor and tap any dispenser pin for details or to report an issue.</p>
+  </div>
+  {% if current_user and current_user.role == 'student' %}
+    <a href="/complaints/new" class="btn btn-primary">Raise Complaint</a>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="flex-between mb-12">
+    <div class="chips" role="tablist" aria-label="Building floors">
+      {% for fp in floor_plans %}
+        <button type="button"
+                class="chip floor-tab {% if fp.floor == 0 %}active{% endif %}"
+                role="tab"
+                aria-selected="{{ 'true' if fp.floor == 0 else 'false' }}"
+                data-floor="{{ fp.floor }}">
+          {{ fp.label }}
+        </button>
+      {% endfor %}
+    </div>
+    <div class="inline-form">
+      <button type="button" id="zoom-out" class="btn btn-secondary btn-sm" aria-label="Zoom out">-</button>
+      <button type="button" id="zoom-reset" class="btn btn-secondary btn-sm">100%</button>
+      <button type="button" id="zoom-in" class="btn btn-secondary btn-sm" aria-label="Zoom in">+</button>
+    </div>
+  </div>
+
+  <div class="btn-row mb-12">
+    <span class="badge badge-available">OK · Available</span>
+    <span class="badge badge-empty">X · Empty</span>
+    <span class="badge badge-reported_pending">! · Problem reported</span>
+    <span class="badge badge-not_verified">? · Not verified</span>
+  </div>
+
+  {% for fp in floor_plans %}
+    <div class="floor-panel {% if fp.floor != 0 %}hidden{% endif %}" data-floor-panel="{{ fp.floor }}">
+      <div class="floor-viewport">
+        <div class="floor-stage" data-zoom="1">
+          <img src="{{ fp.img }}"
+               width="{{ fp.width }}"
+               height="{{ fp.height }}"
+               alt="{{ fp.alt }}"
+               class="floor-img">
+          {% for d in by_floor[fp.floor] %}
+            {% if d.pin_x_pct is not none and d.pin_y_pct is not none %}
+              {% set icon = 'OK' if d.display_status == 'available' else ('X' if d.display_status == 'empty' else ('!' if d.display_status == 'reported_pending' else '?')) %}
+              <button type="button"
+                      class="floor-pin pin-{{ d.display_status }}"
+                      data-x="{{ d.pin_x_pct }}"
+                      data-y="{{ d.pin_y_pct }}"
+                      data-id="{{ d.id }}"
+                      data-code="{{ d.code }}"
+                      data-floor="{{ d.floor_label }}"
+                      data-room="{{ d.room_no or 'Unlabelled' }}"
+                      data-label="{{ d.room_label }}"
+                      data-block="{{ d.block or '-' }}"
+                      data-lat="{{ d.lat if d.lat is not none else '' }}"
+                      data-lng="{{ d.lng if d.lng is not none else '' }}"
+                      data-status="{{ d.display_label }}"
+                      data-updated="{{ format_ist(d.status_updated_at) }}"
+                      data-open="{{ d.open_complaint_count }}"
+                      aria-label="Room {{ d.room_no or d.code }} ({{ d.display_label }})">
+                <span class="pin-shape">{{ icon }}</span>
+                <span class="pin-text">{{ d.room_no or d.code }}</span>
+              </button>
+            {% endif %}
+          {% endfor %}
+        </div>
+      </div>
+
+      <h2 class="mt-16">{{ fp.title }} Dispensers</h2>
+      {% if by_floor[fp.floor] %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Room</th>
+                <th>Description</th>
+                <th>Coordinates</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for d in by_floor[fp.floor] %}
+                <tr>
+                  <td><strong>{{ d.room_no or d.code }}</strong>{% if d.block %} (Block {{ d.block }}){% endif %}</td>
+                  <td>{{ d.room_label }}</td>
+                  <td>{% if d.lat is not none and d.lng is not none %}{{ d.lat }}, {{ d.lng }}{% else %}-{% endif %}</td>
+                  <td><span class="badge badge-{{ d.display_status }}">{{ d.display_label }}</span></td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="muted">No dispensers listed on this floor yet.</p>
+      {% endif %}
+    </div>
+  {% endfor %}
+</section>
+
+<section id="pin-detail-panel" class="card hidden" aria-live="polite">
+  <h2 id="pd-title">Dispenser Details</h2>
+  <p id="pd-meta" class="small muted"></p>
+  <p id="pd-coords" class="small"></p>
+  <p id="pd-status" class="small"></p>
+  {% if current_user and current_user.role == 'student' %}
+    <div class="btn-row">
+      <a id="pd-report-link" href="/complaints/new" class="btn btn-primary">Report a problem here</a>
+    </div>
+  {% endif %}
+</section>
+
+<script src="/js/floor_map.js" defer></script>
+{% endblock %}
